@@ -30,6 +30,7 @@ android {
         applicationId = "org.maplibre.navigation.android.example"
         compileSdk = 37
         minSdk = 23
+	targetSdk = 35
 
         versionCode = 1
         versionName = project.properties.get("versionName") as String? ?: "0.0.0"

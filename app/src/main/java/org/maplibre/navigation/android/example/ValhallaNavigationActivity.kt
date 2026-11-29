@@ -21,12 +21,15 @@ import org.maplibre.android.maps.MapLibreMap
 import org.maplibre.android.maps.OnMapReadyCallback
 import org.maplibre.android.maps.Style
 import org.maplibre.navigation.android.example.databinding.ActivityNavigationUiBinding
+import org.maplibre.navigation.android.example.visteon.bridge.VisteonNavigationBridge
+import org.maplibre.navigation.android.navigation.ui.v5.MapLibreNavigationActivity
 import org.maplibre.navigation.android.navigation.ui.v5.NavigationLauncher
 import org.maplibre.navigation.android.navigation.ui.v5.NavigationLauncherOptions
 import org.maplibre.navigation.android.navigation.ui.v5.route.NavigationMapRoute
 import org.maplibre.navigation.core.models.DirectionsResponse
 import org.maplibre.navigation.core.models.DirectionsRoute
 import org.maplibre.navigation.core.models.RouteOptions
+import org.maplibre.navigation.core.models.UnitType
 import org.maplibre.spatialk.geojson.Position
 import org.maplibre.spatialk.turf.measurement.distance
 import org.maplibre.spatialk.units.International.Meters
@@ -80,6 +83,10 @@ class ValhallaNavigationActivity :
                     .lightThemeResId(R.style.TestNavigationViewLight)
                     .darkThemeResId(R.style.TestNavigationViewDark)
                     .build()
+                VisteonNavigationBridge.prepareSession(this@ValhallaNavigationActivity, simulateRoute)
+                MapLibreNavigationActivity.setCustomProgressChangeListener(VisteonNavigationBridge)
+                MapLibreNavigationActivity.setCustomMilestoneEventListener(VisteonNavigationBridge)
+                MapLibreNavigationActivity.setCustomNavigationListener(VisteonNavigationBridge)
                 NavigationLauncher.startNavigation(this@ValhallaNavigationActivity, options)
             }
         }
@@ -252,6 +259,7 @@ class ValhallaNavigationActivity :
                                     accessToken = "valhalla",
                                     voiceInstructions = true,
                                     bannerInstructions = true,
+                                    voiceUnits = UnitType.METRIC,
                                     language = language,
                                     coordinates = listOf(origin, destination),
                                     requestUuid = "0000-0000-0000-0000"

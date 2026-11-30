@@ -2,9 +2,18 @@ package org.maplibre.navigation.android.example
 
 import android.annotation.SuppressLint
 import android.os.Bundle
+import android.text.Editable
+import android.text.TextWatcher
 import android.view.View
+import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputMethodManager
 import androidx.appcompat.app.AppCompatActivity
+import androidx.lifecycle.lifecycleScope
+import androidx.recyclerview.widget.LinearLayoutManager
 import com.google.android.material.snackbar.Snackbar
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.serialization.json.*
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -12,6 +21,7 @@ import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.maplibre.android.annotations.MarkerOptions
 import org.maplibre.android.camera.CameraPosition
+import org.maplibre.android.camera.CameraUpdateFactory
 import org.maplibre.android.geometry.LatLng
 import org.maplibre.android.location.LocationComponent
 import org.maplibre.android.location.LocationComponentActivationOptions
@@ -22,6 +32,9 @@ import org.maplibre.android.maps.OnMapReadyCallback
 import org.maplibre.android.maps.Style
 import org.maplibre.navigation.android.example.databinding.ActivityNavigationUiBinding
 import org.maplibre.navigation.android.example.visteon.bridge.VisteonNavigationBridge
+import org.maplibre.navigation.android.example.visteon.search.PhotonSearchService
+import org.maplibre.navigation.android.example.visteon.search.VisteonSearchAdapter
+import org.maplibre.navigation.android.example.visteon.search.VisteonSearchResult
 import org.maplibre.navigation.android.navigation.ui.v5.MapLibreNavigationActivity
 import org.maplibre.navigation.android.navigation.ui.v5.NavigationLauncher
 import org.maplibre.navigation.android.navigation.ui.v5.NavigationLauncherOptions
@@ -55,6 +68,14 @@ class ValhallaNavigationActivity :
 
     private var simulateRoute = false
 
+    // Visteon Photon Search
+    private val photonSearchService = PhotonSearchService()
+    private lateinit var searchAdapter: VisteonSearchAdapter
+    private var searchDebounceJob: Job? = null
+    private var isProgrammaticTextChange = false
+    private var selectedDestinationTitle: String = "Selected location"
+    private var currentSearchRequestId = 0L
+
     @SuppressLint("MissingPermission")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -83,7 +104,15 @@ class ValhallaNavigationActivity :
                     .lightThemeResId(R.style.TestNavigationViewLight)
                     .darkThemeResId(R.style.TestNavigationViewDark)
                     .build()
-                VisteonNavigationBridge.prepareSession(this@ValhallaNavigationActivity, simulateRoute)
+                val destLat = destination?.latitude
+                val destLon = destination?.longitude
+                VisteonNavigationBridge.prepareSession(
+                    this@ValhallaNavigationActivity,
+                    simulateRoute,
+                    selectedDestinationTitle,
+                    destLat,
+                    destLon
+                )
                 MapLibreNavigationActivity.setCustomProgressChangeListener(VisteonNavigationBridge)
                 MapLibreNavigationActivity.setCustomMilestoneEventListener(VisteonNavigationBridge)
                 MapLibreNavigationActivity.setCustomNavigationListener(VisteonNavigationBridge)
@@ -104,9 +133,13 @@ class ValhallaNavigationActivity :
             destination = null
             it.visibility = View.GONE
             binding.startRouteLayout.visibility = View.GONE
+            binding.etSearchQuery.setText("")
+            hideSearchResults()
 
             navigationMapRoute?.removeRoute()
         }
+
+        setupDestinationSearch()
     }
 
     override fun onMapReady(mapLibreMap: MapLibreMap) {
@@ -149,12 +182,183 @@ class ValhallaNavigationActivity :
     }
 
     override fun onMapClick(point: LatLng): Boolean {
-        destination = Position(longitude = point.longitude, latitude = point.latitude, altitude = point.altitude)
-
-        mapLibreMap.addMarker(MarkerOptions().position(point))
-        binding.clearPoints.visibility = View.VISIBLE
-        calculateRoute()
+        selectedDestinationTitle = "Map location (${String.format(Locale.US, "%.4f, %.4f", point.latitude, point.longitude)})"
+        isProgrammaticTextChange = true
+        binding.etSearchQuery.setText(selectedDestinationTitle)
+        isProgrammaticTextChange = false
+        selectDestinationLocation(point, selectedDestinationTitle)
         return true
+    }
+
+    private fun selectDestinationLocation(point: LatLng, title: String) {
+        selectedDestinationTitle = title
+        searchDebounceJob?.cancel()
+        photonSearchService.cancelActiveSearch()
+
+        if (::mapLibreMap.isInitialized) {
+            mapLibreMap.markers.forEach { mapLibreMap.removeMarker(it) }
+            mapLibreMap.addMarker(MarkerOptions().position(point).title(title))
+            mapLibreMap.animateCamera(CameraUpdateFactory.newLatLng(point))
+        }
+
+        destination = Position(longitude = point.longitude, latitude = point.latitude, altitude = point.altitude)
+        binding.clearPoints.visibility = View.VISIBLE
+        hideSearchResults()
+        hideSoftKeyboard()
+        calculateRoute()
+    }
+
+    private fun setupDestinationSearch() {
+        searchAdapter = VisteonSearchAdapter { selectedResult ->
+            val fullDisplay = if (selectedResult.description.isNotBlank() && !selectedResult.description.startsWith("(")) {
+                "${selectedResult.name}, ${selectedResult.description}"
+            } else {
+                selectedResult.name
+            }
+
+            isProgrammaticTextChange = true
+            binding.etSearchQuery.setText(fullDisplay)
+            binding.etSearchQuery.setSelection(fullDisplay.length)
+            isProgrammaticTextChange = false
+
+            val point = LatLng(selectedResult.latitude, selectedResult.longitude)
+            selectDestinationLocation(point, selectedResult.name)
+        }
+
+        binding.rvSearchResults.apply {
+            layoutManager = LinearLayoutManager(this@ValhallaNavigationActivity)
+            adapter = searchAdapter
+        }
+
+        binding.ivClearSearch.setOnClickListener {
+            isProgrammaticTextChange = true
+            binding.etSearchQuery.setText("")
+            isProgrammaticTextChange = false
+            hideSearchResults()
+        }
+
+        binding.etSearchQuery.setOnEditorActionListener { _, actionId, _ ->
+            if (actionId == EditorInfo.IME_ACTION_SEARCH) {
+                hideSoftKeyboard()
+                val query = binding.etSearchQuery.text.toString().trim()
+                if (query.length >= 3) {
+                    performSearch(query)
+                }
+                true
+            } else {
+                false
+            }
+        }
+
+        binding.etSearchQuery.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
+                if (isProgrammaticTextChange) {
+                    return
+                }
+
+                val query = s?.toString()?.trim() ?: ""
+                binding.ivClearSearch.visibility = if (query.isNotEmpty()) View.VISIBLE else View.GONE
+
+                searchDebounceJob?.cancel()
+                if (query.length < 3) {
+                    hideSearchResults()
+                    return
+                }
+
+                // 450ms debounce for responsive typing
+                searchDebounceJob = lifecycleScope.launch {
+                    delay(450L)
+                    performSearch(query)
+                }
+            }
+            override fun afterTextChanged(s: Editable?) {}
+        })
+    }
+
+    private fun performSearch(query: String) {
+        val lastLocation = if (::mapLibreMap.isInitialized) {
+            mapLibreMap.locationComponent.lastKnownLocation
+        } else null
+
+        val lat = lastLocation?.latitude
+        val lon = lastLocation?.longitude
+
+        // Immediate check in cache to eliminate delay
+        val cached = photonSearchService.getCached(query, lat, lon)
+        if (cached != null) {
+            binding.searchProgressBar.visibility = View.GONE
+            if (cached.isEmpty()) {
+                binding.rvSearchResults.visibility = View.GONE
+                binding.tvSearchStatus.text = "No destinations found for \"$query\""
+                binding.tvSearchStatus.visibility = View.VISIBLE
+            } else {
+                searchAdapter.submitList(cached)
+                binding.rvSearchResults.visibility = View.VISIBLE
+                binding.tvSearchStatus.visibility = View.GONE
+            }
+            binding.searchFooterLayout.visibility = View.VISIBLE
+            return
+        }
+
+        val requestId = ++currentSearchRequestId
+
+        binding.searchProgressBar.visibility = View.VISIBLE
+        binding.tvSearchStatus.text = "Searching..."
+        binding.tvSearchStatus.visibility = View.VISIBLE
+        binding.searchFooterLayout.visibility = View.VISIBLE
+
+        lifecycleScope.launch {
+            val result = photonSearchService.search(query, lat, lon)
+            if (requestId != currentSearchRequestId) {
+                // Superseded by newer search, ignore result
+                return@launch
+            }
+
+            binding.searchProgressBar.visibility = View.GONE
+
+            result.onSuccess { searchResults ->
+                if (searchResults.isEmpty()) {
+                    binding.rvSearchResults.visibility = View.GONE
+                    binding.tvSearchStatus.text = "No destinations found for \"$query\""
+                    binding.tvSearchStatus.visibility = View.VISIBLE
+                } else {
+                    searchAdapter.submitList(searchResults)
+                    binding.rvSearchResults.visibility = View.VISIBLE
+                    binding.tvSearchStatus.visibility = View.GONE
+                }
+            }.onFailure { exception ->
+                if (exception is java.util.concurrent.CancellationException) {
+                    return@onFailure
+                }
+                binding.rvSearchResults.visibility = View.GONE
+                val friendlyMessage = when {
+                    exception is java.net.SocketTimeoutException ->
+                        "Search timed out. Please try again."
+                    exception is java.net.UnknownHostException ->
+                        "No internet connection. Check your network."
+                    exception is IOException && exception.message?.contains("429") == true ->
+                        "Too many searches. Please wait a few seconds."
+                    exception is IOException && exception.message?.contains("50") == true ->
+                        "Search service temporarily unavailable."
+                    else ->
+                        "Unable to find destination. Please check connection."
+                }
+                binding.tvSearchStatus.text = friendlyMessage
+                binding.tvSearchStatus.visibility = View.VISIBLE
+            }
+        }
+    }
+
+    private fun hideSearchResults() {
+        binding.rvSearchResults.visibility = View.GONE
+        binding.searchProgressBar.visibility = View.GONE
+        binding.searchFooterLayout.visibility = View.GONE
+    }
+
+    private fun hideSoftKeyboard() {
+        val imm = getSystemService(INPUT_METHOD_SERVICE) as? InputMethodManager
+        imm?.hideSoftInputFromWindow(binding.etSearchQuery.windowToken, 0)
     }
 
     private fun calculateRoute() {
@@ -309,6 +513,8 @@ class ValhallaNavigationActivity :
 
     override fun onDestroy() {
         super.onDestroy()
+        searchDebounceJob?.cancel()
+        photonSearchService.cancelActiveSearch()
         if (::mapLibreMap.isInitialized) {
             mapLibreMap.removeOnMapClickListener(this)
         }

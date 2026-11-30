@@ -38,6 +38,11 @@ data class VisteonNavigationState(
     val currentBearing: Float? = null,
     val currentSpeedKmh: Float? = null,
 
+    // Destination Telemetry
+    val destinationName: String? = null,
+    val destinationLatitude: Double? = null,
+    val destinationLongitude: Double? = null,
+
     // Metadata
     val timestampMs: Long = System.currentTimeMillis()
 ) {

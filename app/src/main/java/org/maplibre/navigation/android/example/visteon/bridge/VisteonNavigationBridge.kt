@@ -40,12 +40,26 @@ object VisteonNavigationBridge : ProgressChangeListener, MilestoneEventListener,
     private var lastBannerInstructions: BannerInstructions? = null
     private var appContext: Context? = null
 
+    // Destination Telemetry
+    private var currentDestinationName: String? = null
+    private var currentDestinationLat: Double? = null
+    private var currentDestinationLon: Double? = null
+
     /**
      * Prepares the bridge before navigation starts.
      */
-    fun prepareSession(context: Context, isSimulated: Boolean) {
+    fun prepareSession(
+        context: Context,
+        isSimulated: Boolean,
+        destinationName: String? = null,
+        destinationLat: Double? = null,
+        destinationLon: Double? = null
+    ) {
         this.appContext = context.applicationContext
         this.isSimulating = isSimulated
+        this.currentDestinationName = destinationName
+        this.currentDestinationLat = destinationLat
+        this.currentDestinationLon = destinationLon
         this.distanceFormatter = DistanceFormatter(
             context.applicationContext,
             null,
@@ -56,6 +70,9 @@ object VisteonNavigationBridge : ProgressChangeListener, MilestoneEventListener,
         _navigationState.value = VisteonNavigationState(
             isNavigating = true,
             isSimulated = isSimulated,
+            destinationName = destinationName,
+            destinationLatitude = destinationLat,
+            destinationLongitude = destinationLon,
             timestampMs = System.currentTimeMillis()
         )
     }
@@ -65,6 +82,9 @@ object VisteonNavigationBridge : ProgressChangeListener, MilestoneEventListener,
      */
     fun resetSession() {
         lastBannerInstructions = null
+        currentDestinationName = null
+        currentDestinationLat = null
+        currentDestinationLon = null
         _navigationState.value = VisteonNavigationState.IDLE
     }
 
@@ -179,6 +199,9 @@ object VisteonNavigationBridge : ProgressChangeListener, MilestoneEventListener,
             currentLongitude = location.longitude,
             currentBearing = location.bearing,
             currentSpeedKmh = speedKmh,
+            destinationName = currentDestinationName,
+            destinationLatitude = currentDestinationLat,
+            destinationLongitude = currentDestinationLon,
             timestampMs = currentEpoch
         )
     }

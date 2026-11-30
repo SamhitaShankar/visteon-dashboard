@@ -64,6 +64,15 @@
                 android:textSize="11sp" />
 
             <TextView
+                android:id="@+id/tvDestination"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:fontFamily="monospace"
+                android:text="Destination: --"
+                android:textColor="#80D8FF"
+                android:textSize="11sp" />
+
+            <TextView
                 android:id="@+id/tvManeuver"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
@@ -77,7 +86,7 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:fontFamily="monospace"
-                android:text="Step Dist: --"
+                android:text="Turn Dist: --"
                 android:textColor="#81C784"
                 android:textSize="11sp" />
 
@@ -86,7 +95,7 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:fontFamily="monospace"
-                android:text="Street: --"
+                android:text="Current Rd: --"
                 android:textColor="#FFFFFF"
                 android:textSize="11sp" />
 
@@ -95,7 +104,7 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:fontFamily="monospace"
-                android:text="Instruction: --"
+                android:text="Next Rd: --"
                 android:textColor="#B0BEC5"
                 android:textSize="11sp" />
 

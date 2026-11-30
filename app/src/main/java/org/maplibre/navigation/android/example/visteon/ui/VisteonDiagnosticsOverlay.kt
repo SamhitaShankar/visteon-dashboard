@@ -37,6 +37,9 @@ class VisteonDiagnosticsOverlay(
             toggleCollapse()
         }
 
+        // Dynamically align HUD 8-12dp below the navigation instruction banner
+        alignBelowInstructionBanner(parent)
+
         lifecycleOwner.lifecycleScope.launch {
             lifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
                 VisteonNavigationBridge.navigationState.collect { state ->
@@ -55,10 +58,11 @@ class VisteonDiagnosticsOverlay(
     private fun updateUi(state: org.maplibre.navigation.android.example.visteon.model.VisteonNavigationState) {
         if (!state.isNavigating) {
             binding.tvStatus.text = "Status: IDLE"
+            binding.tvDestination.text = "Destination: --"
             binding.tvManeuver.text = "Maneuver: --"
-            binding.tvStepDistance.text = "Step Dist: --"
-            binding.tvStreet.text = "Street: --"
-            binding.tvInstruction.text = "Instruction: --"
+            binding.tvStepDistance.text = "Turn Dist: --"
+            binding.tvStreet.text = "Current Rd: --"
+            binding.tvInstruction.text = "Next Action: --"
             binding.tvRemaining.text = "Remaining: --"
             binding.tvEta.text = "ETA: --"
             binding.tvGps.text = "GPS: --"
@@ -69,16 +73,20 @@ class VisteonDiagnosticsOverlay(
         val simText = if (state.isSimulated) " (Simulated)" else " (GPS)"
         binding.tvStatus.text = "Status: ACTIVE$simText"
 
-        val typeText = state.maneuverTypeRaw ?: state.maneuverType?.name ?: "--"
-        val modText = state.maneuverModifierRaw ?: state.maneuverModifier?.name ?: "--"
-        binding.tvManeuver.text = "Maneuver: $typeText | $modText"
+        val destName = state.destinationName ?: "--"
+        binding.tvDestination.text = "Destination: $destName"
+
+        binding.tvManeuver.text = "Maneuver: ${formatHumanManeuver(state)}"
 
         val stepDist = state.formattedStepDistance ?: "--"
         val stepRaw = state.stepDistanceRemainingMeters?.let { String.format(Locale.US, " (%.1f m)", it) } ?: ""
-        binding.tvStepDistance.text = "Step Dist: $stepDist$stepRaw"
+        binding.tvStepDistance.text = "Turn Dist: $stepDist$stepRaw"
 
-        binding.tvStreet.text = "Street: ${state.upcomingStreetName ?: "--"}"
-        binding.tvInstruction.text = "Instruction: ${state.instructionText ?: "--"}"
+        binding.tvStreet.text = "Current Rd: ${state.upcomingStreetName ?: "--"}"
+
+        val instruction = state.instructionText ?: ""
+        val nextLabel = if (isLikelyStreetName(instruction)) "Next Rd" else "Next Action"
+        binding.tvInstruction.text = "$nextLabel: ${if (instruction.isNotEmpty()) instruction else "--"}"
 
         val remDist = state.formattedRouteDistance ?: "--"
         val remDur = state.formattedRouteDuration ?: "--"
@@ -92,5 +100,73 @@ class VisteonDiagnosticsOverlay(
         binding.tvGps.text = "GPS: $lat, $lon$spd"
 
         binding.tvTimestamp.text = "Updated: ${timeFormat.format(Date(state.timestampMs))}"
+    }
+
+    private fun formatHumanManeuver(state: org.maplibre.navigation.android.example.visteon.model.VisteonNavigationState): String {
+        val type = state.maneuverTypeRaw ?: state.maneuverType?.name?.lowercase() ?: return "--"
+        val modifier = state.maneuverModifierRaw ?: state.maneuverModifier?.name?.lowercase()
+
+        return when {
+            type.contains("arrive", ignoreCase = true) -> "Arrive at destination"
+            type.contains("depart", ignoreCase = true) -> "Depart"
+            type.contains("roundabout", ignoreCase = true) -> {
+                if (modifier != null) "Enter roundabout, $modifier" else "Enter roundabout"
+            }
+            modifier != null && modifier.isNotBlank() -> {
+                val cleanType = if (type.equals("turn", ignoreCase = true)) "Turn" else type.capitalize(Locale.ROOT)
+                val cleanMod = modifier.replace("_", " ").lowercase()
+                "$cleanType $cleanMod"
+            }
+            else -> type.capitalize(Locale.ROOT)
+        }
+    }
+
+    private fun alignBelowInstructionBanner(container: ViewGroup) {
+        val rootActivityView = container.rootView
+        val instructionView = rootActivityView.findViewById<View>(
+            container.resources.getIdentifier("instructionLayout", "id", container.context.packageName)
+        ) ?: rootActivityView.findViewById<View>(
+            container.resources.getIdentifier("instructionView", "id", container.context.packageName)
+        )
+
+        val targetGapPx = (10 * container.resources.displayMetrics.density).toInt()
+
+        val adjustMargin = {
+            val bannerBottom = if (instructionView != null && instructionView.height > 0) {
+                val loc = IntArray(2)
+                instructionView.getLocationOnScreen(loc)
+                val containerLoc = IntArray(2)
+                container.getLocationOnScreen(containerLoc)
+                val relativeBottom = loc[1] + instructionView.height - containerLoc[1]
+                relativeBottom.coerceAtLeast(0)
+            } else {
+                (96 * container.resources.displayMetrics.density).toInt()
+            }
+
+            val lp = binding.visteonDiagnosticsCard.layoutParams as? ViewGroup.MarginLayoutParams
+            if (lp != null) {
+                lp.topMargin = bannerBottom + targetGapPx
+                binding.visteonDiagnosticsCard.layoutParams = lp
+            }
+        }
+
+        instructionView?.addOnLayoutChangeListener { _, _, top, _, bottom, _, _, _, _ ->
+            adjustMargin()
+        }
+        container.post { adjustMargin() }
+    }
+
+    private fun isLikelyStreetName(text: String): Boolean {
+        if (text.isBlank()) return false
+        val lower = text.lowercase()
+        return lower.contains("road") || lower.contains("rd") ||
+                lower.contains("street") || lower.contains("st") ||
+                lower.contains("avenue") || lower.contains("ave") ||
+                lower.contains("highway") || lower.contains("hwy") ||
+                lower.contains("lane") || lower.contains("ln") ||
+                lower.contains("way") || lower.contains("drive") ||
+                lower.contains("dr") || lower.contains("boulevard") ||
+                lower.contains("blvd") || lower.contains("salai") ||
+                lower.contains("nagar") || lower.contains("expressway")
     }
 }

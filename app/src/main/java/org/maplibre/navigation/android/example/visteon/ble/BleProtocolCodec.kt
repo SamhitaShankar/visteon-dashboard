@@ -2,6 +2,8 @@ package org.maplibre.navigation.android.example.visteon.ble
 
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import org.maplibre.navigation.android.example.visteon.media.MediaPlaybackState
+import org.maplibre.navigation.android.example.visteon.media.VisteonMediaState
 import org.maplibre.navigation.android.example.visteon.model.VisteonNavigationState
 import kotlin.math.ceil
 
@@ -127,6 +129,122 @@ object BleProtocolCodec {
             messageId = messageId,
             type = BleMessageType.COMMAND_RESULT,
             payload = result
+        )
+        return encodeBoundedJson(json.encodeToString(envelope), maxMessageBytes)
+    }
+
+    fun toMediaStatePayload(state: VisteonMediaState): BleMediaStatePayload {
+        return BleMediaStatePayload(
+            hasNotificationAccess = state.hasNotificationAccess,
+            isSessionActive = state.isSessionActive,
+            sourcePackage = state.sourcePackage,
+            appName = state.appName,
+            title = state.title,
+            artist = state.artist,
+            album = state.album,
+            playbackState = state.playbackState.name,
+            positionMs = state.positionMs,
+            durationMs = state.durationMs,
+            playbackSpeed = state.playbackSpeed,
+            positionTimestampMs = state.positionTimestampMs,
+            supportedActions = BleMediaActionsPayload(
+                canPlay = state.supportedActions.canPlay,
+                canPause = state.supportedActions.canPause,
+                canNext = state.supportedActions.canNext,
+                canPrevious = state.supportedActions.canPrevious,
+                canSeek = state.supportedActions.canSeek
+            ),
+            currentVolume = state.currentVolume,
+            maxVolume = state.maxVolume,
+            artworkAvailable = state.artworkAvailable,
+            artworkId = state.artworkId,
+            timestampMs = state.timestampMs
+        )
+    }
+
+    /**
+     * Coalesces volatile timestamps and linear playback clock progression:
+     * When PLAYING at steady speed, (positionTimestampMs - positionMs) stays constant unless user seeks.
+     */
+    fun mediaChangeSignature(state: VisteonMediaState): String {
+        val posAnchorKey = when {
+            state.playbackState == MediaPlaybackState.PLAYING &&
+                state.positionMs != null &&
+                state.positionTimestampMs != null ->
+                (state.positionTimestampMs - state.positionMs) / 1500L
+            else -> state.positionMs
+        }
+        return listOf(
+            state.hasNotificationAccess,
+            state.isSessionActive,
+            state.sourcePackage,
+            state.title,
+            state.artist,
+            state.album,
+            state.playbackState.name,
+            posAnchorKey,
+            state.durationMs,
+            state.playbackSpeed,
+            state.supportedActions,
+            state.currentVolume,
+            state.maxVolume,
+            state.artworkAvailable,
+            state.artworkId
+        ).joinToString("|")
+    }
+
+    fun encodeMediaStateEnvelope(
+        messageId: Int,
+        state: VisteonMediaState,
+        maxMessageBytes: Int = VisteonBleConstants.MAX_MESSAGE_BYTES
+    ): ByteArray {
+        val envelope = BleMediaEnvelope(
+            version = VisteonBleConstants.PROTOCOL_VERSION,
+            messageId = messageId,
+            type = BleMessageType.MEDIA_STATE,
+            payload = toMediaStatePayload(state)
+        )
+        return encodeBoundedJson(json.encodeToString(envelope), maxMessageBytes)
+    }
+
+    fun encodeArtworkMetaEnvelope(
+        messageId: Int,
+        meta: BleArtworkMetaPayload,
+        maxMessageBytes: Int = VisteonBleConstants.MAX_MESSAGE_BYTES
+    ): ByteArray {
+        val envelope = BleArtworkMetaEnvelope(
+            version = VisteonBleConstants.PROTOCOL_VERSION,
+            messageId = messageId,
+            type = BleMessageType.ARTWORK_META,
+            payload = meta
+        )
+        return encodeBoundedJson(json.encodeToString(envelope), maxMessageBytes)
+    }
+
+    fun encodeArtworkChunkEnvelope(
+        messageId: Int,
+        chunk: BleArtworkChunkPayload,
+        maxMessageBytes: Int = VisteonBleConstants.MAX_MESSAGE_BYTES
+    ): ByteArray {
+        val envelope = BleArtworkChunkEnvelope(
+            version = VisteonBleConstants.PROTOCOL_VERSION,
+            messageId = messageId,
+            type = BleMessageType.ARTWORK_CHUNK,
+            payload = chunk
+        )
+        return encodeBoundedJson(json.encodeToString(envelope), maxMessageBytes)
+    }
+
+    fun encodeArtworkEndEnvelope(
+        messageId: Int,
+        end: BleArtworkEndPayload,
+        maxMessageBytes: Int = VisteonBleConstants.MAX_MESSAGE_BYTES
+    ): ByteArray {
+        val envelope = BleArtworkEndEnvelope(
+            version = VisteonBleConstants.PROTOCOL_VERSION,
+            messageId = messageId,
+            type = BleMessageType.ARTWORK_END,
+            payload = end
         )
         return encodeBoundedJson(json.encodeToString(envelope), maxMessageBytes)
     }

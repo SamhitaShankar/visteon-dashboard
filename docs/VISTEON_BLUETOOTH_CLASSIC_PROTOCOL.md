@@ -167,3 +167,76 @@ All values come directly from `StepManeuver.Type` and `ManeuverModifier.Type`:
    - Ensure adapter is pairable/discoverable during initial setup (`bluetoothctl pairable on`, SSP Just Works or Numeric Comparison).
    - Read 4-byte uint32 BE length prefix before reading `N` UTF-8 bytes; write exact 4-byte uint32 BE length prefix before writing JSON `cmd` responses.
    - Maintain single active physical transport on Android (`Bluetooth Classic` OR `BLE`, never both simultaneously).
+
+---
+
+## 6. Day 4 Media Telemetry, Commands & Bounded Artwork Transfer
+
+### 6.1 Outgoing `media_state` (`"t": "media_state"`)
+Sent upon connection readiness and whenever active media metadata, playback state, supported actions, stream volume, artwork availability, or playback anchor shifts cleanly (position ticks during steady playback are NOT spammed — clients extrapolate smoothly from the latest position anchor).
+
+- **Playback Progress Extrapolation on Raspberry Pi (No Clock Sync Assumed):**
+  - `pos_ts` is populated from Android's monotonic `SystemClock.elapsedRealtime()` domain (`PlaybackState.getLastPositionUpdateTime()`), **not** Unix wall time, and should be treated as a phone-side monotonic anchor identifier rather than compared directly against the Pi's clock.
+  - When the Raspberry Pi receives a `media_state` message, record the Pi's own local monotonic clock at receipt (`pi_rx_monotonic_ms`, e.g., `time.monotonic() * 1000`).
+  - While `state == "PLAYING"`, compute the displayed playback position independently on the Pi as:
+    `pos = clamp(pos_ms + (pi_now_monotonic_ms - pi_rx_monotonic_ms) * (spd ?: 1.0), 0, dur_ms)` (when `dur_ms > 0`).
+  - When `state` is `PAUSED`, `BUFFERING`, `STOPPED`, `ERROR`, or `UNAVAILABLE`, freeze displayed progress at `pos_ms` (or `0` when `act == false` / `pos_ms == null`).
+  - Each newly arrived `media_state` packet replaces the Pi's `(pos_ms, spd, pi_rx_monotonic_ms)` anchor immediately (handling seeks, pause/resume transitions, track changes, and speed updates).
+
+```json
+{
+  "v": 1,
+  "id": 12,
+  "t": "media_state",
+  "p": {
+    "perm": true,
+    "act": true,
+    "pkg": "com.spotify.music",
+    "app": "Spotify",
+    "title": "Midnight City",
+    "artist": "M83",
+    "album": "Hurry Up, We're Dreaming",
+    "state": "PLAYING",
+    "pos_ms": 42500,
+    "dur_ms": 243000,
+    "spd": 1.0,
+    "pos_ts": 8412500,
+    "acts": { "play": false, "pause": true, "next": true, "prev": true, "seek": true },
+    "vol": 9,
+    "max_vol": 15,
+    "art": true,
+    "art_id": "a1b2c3d4e5f60718",
+    "ts_ms": 1733059200100
+  }
+}
+```
+
+### 6.2 Media Control Commands (`"t": "cmd"`)
+All commands return `"t": "cmd_res"` with `"data": { "dispatched": "true|false", "confirmed_state_changed": "true|false" }` so transport dispatch is distinguished cleanly from confirmed MediaController playback state or volume updates:
+
+| Command | Args | Preconditions / Behaviour |
+|---|---|---|
+| `MEDIA_PLAY` | none | Dispatches `TransportControls.play()` when session active and `canPlay`. |
+| `MEDIA_PAUSE` | none | Dispatches `TransportControls.pause()` when session active and `canPause`. |
+| `MEDIA_NEXT` | none | Dispatches `TransportControls.skipToNext()` when session active and `canNext`. |
+| `MEDIA_PREV` | none | Dispatches `TransportControls.skipToPrevious()` when session active and `canPrevious`. |
+| `MEDIA_SEEK` | `pos_ms` | Integer `>= 0` (also accepts `position_ms` or `ms`). Clamped if duration known; `MALFORMED_REQUEST` if missing/negative. |
+| `MEDIA_GET_STATE` | none | Refreshes active sessions and embeds current `media` snapshot inside `cmd_res.p.media`. |
+| `MEDIA_VOLUME_UP` | none | Adjusts `STREAM_MUSIC` +1 step; returns `confirmed_state_changed: "true"` if volume changed. |
+| `MEDIA_VOLUME_DOWN` | none | Adjusts `STREAM_MUSIC` -1 step. |
+| `MEDIA_SET_VOLUME` | `vol` | Integer in `0..max_vol` (also accepts `volume` or `level`); `MALFORMED_REQUEST` outside range. |
+
+Call commands (`CALL_ANSWER`, `CALL_DECLINE`, `CALL_END`) remain reserved and return `UNSUPPORTED_COMMAND`.
+
+### 6.3 Paced Chunked Album Artwork (`artwork_meta`, `artwork_chunk`, `artwork_end`)
+- Android extracts `METADATA_KEY_ALBUM_ART` / `DISPLAY_ICON` / URI bitmaps off the main thread, scales down to at most `256x256` (`160x160` fallback), encodes JPEG <= `24 KB`, and keys transfers by `art_id` (16-hex-char SHA-256 prefix).
+- **Queue Priority:** `CONTROL > TELEMETRY > MEDIA > ARTWORK`. Artwork sends 1 chunk at a time (`ARTWORK` lowest priority) so navigation telemetry and ACKs are never starved.
+- **Chunk Payload Cap:** `2048 B` raw binary per chunk over RFCOMM (`450 B` raw binary over BLE GATT), Base64-encoded in `"d"`.
+- **Sequence:**
+  1. `artwork_meta`: `{ "art_id", "mime": "image/jpeg", "bytes", "w", "h", "chunks", "chunk_bytes", "sha256" }`
+  2. `artwork_chunk`: `{ "art_id", "seq": 0..N-1, "tot": N, "d": "<base64>" }`
+  3. `artwork_end`: `{ "art_id", "status": "COMPLETE" | "CANCELED" | "ERROR", "chunks_sent" }`
+- Skip or track change cancels any active artwork transfer immediately (`artwork_end` with `status: "CANCELED"`). Receiver must verify full SHA-256 hash before displaying.
+
+### 6.4 Navigation Voice & Music Coexistence Note
+MapLibre navigation TTS (`SpeechPlayerProvider` / `AndroidSpeechPlayer` / `Api26AudioFocusDelegate`) uses `USAGE_ASSISTANCE_NAVIGATION_GUIDANCE` + `CONTENT_TYPE_SPEECH` with `AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK`, releasing focus immediately on utterance completion, `onStop`, `onError`, `setMuted(true)`, `onOffRoute`, and `onDestroy`. Android OS / `AudioFlinger` determines exact duck attenuation without a public third-party API to override duck percentage safely.

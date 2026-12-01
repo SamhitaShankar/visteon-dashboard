@@ -55,6 +55,10 @@ object VisteonBleManager : VisteonDashboardTransport {
     override val isReady: Boolean
         get() = _uiState.value.connectionState == BleConnectionState.READY
 
+    override fun maxArtworkRawChunkBytes(): Int {
+        return org.maplibre.navigation.android.example.visteon.media.VisteonArtworkProcessor.BLE_RAW_CHUNK_BYTES
+    }
+
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val mainHandler = Handler(Looper.getMainLooper())
     private val logTimeFormat = SimpleDateFormat("HH:mm:ss.SSS", Locale.US)
@@ -609,6 +613,107 @@ object VisteonBleManager : VisteonDashboardTransport {
             groupId = requestId,
             operations = groupItems
         )
+    }
+
+    override fun sendMediaStateFrame(messageId: Int, jsonBytes: ByteArray): Boolean {
+        val gatt = activeGatt ?: return false
+        val writeChar = telemetryWriteChar ?: return false
+        if (!isReady) return false
+
+        val packets = try {
+            BlePacketFramer.fragment(messageId, jsonBytes, _uiState.value.attPayloadSize)
+        } catch (e: Exception) {
+            incrementCounters { it.copy(txErrors = it.txErrors + 1) }
+            appendDiagnosticLog("BLE media fragment error: ${e.message}")
+            return false
+        }
+
+        val writeType = resolveWriteType(writeChar)
+        val groupItems = packets.mapIndexed { idx, packet ->
+            val isLast = idx == packets.lastIndex
+            BleGattOperationQueue.GroupItem(
+                tag = "media#$messageId[${idx + 1}/${packets.size}]",
+                execute = { writeCharacteristicCompat(gatt, writeChar, packet, writeType) },
+                onDone = { success ->
+                    if (success) {
+                        incrementCounters {
+                            it.copy(
+                                txPackets = it.txPackets + 1,
+                                txMessages = if (isLast) it.txMessages + 1 else it.txMessages
+                            )
+                        }
+                    } else {
+                        incrementCounters { it.copy(txErrors = it.txErrors + 1) }
+                    }
+                }
+            )
+        }
+        return gattQueue.enqueueAtomicGroup(
+            priority = BleGattOperationQueue.Priority.TELEMETRY,
+            groupId = messageId,
+            operations = groupItems
+        )
+    }
+
+    override fun sendArtworkFrame(messageId: Int, jsonBytes: ByteArray, onComplete: (Boolean) -> Unit): Boolean {
+        val gatt = activeGatt ?: run {
+            onComplete(false)
+            return false
+        }
+        val writeChar = telemetryWriteChar ?: run {
+            onComplete(false)
+            return false
+        }
+        if (!isReady) {
+            onComplete(false)
+            return false
+        }
+
+        val packets = try {
+            BlePacketFramer.fragment(messageId, jsonBytes, _uiState.value.attPayloadSize)
+        } catch (e: Exception) {
+            incrementCounters { it.copy(txErrors = it.txErrors + 1) }
+            appendDiagnosticLog("BLE artwork fragment error: ${e.message}")
+            onComplete(false)
+            return false
+        }
+
+        val writeType = resolveWriteType(writeChar)
+        val callbackInvoked = AtomicBoolean(false)
+        val groupItems = packets.mapIndexed { idx, packet ->
+            val isLast = idx == packets.lastIndex
+            BleGattOperationQueue.GroupItem(
+                tag = "art#$messageId[${idx + 1}/${packets.size}]",
+                execute = { writeCharacteristicCompat(gatt, writeChar, packet, writeType) },
+                onDone = { success ->
+                    if (success) {
+                        incrementCounters {
+                            it.copy(
+                                txPackets = it.txPackets + 1,
+                                txMessages = if (isLast) it.txMessages + 1 else it.txMessages
+                            )
+                        }
+                        if (isLast && callbackInvoked.compareAndSet(false, true)) {
+                            onComplete(true)
+                        }
+                    } else {
+                        incrementCounters { it.copy(txErrors = it.txErrors + 1) }
+                        if (callbackInvoked.compareAndSet(false, true)) {
+                            onComplete(false)
+                        }
+                    }
+                }
+            )
+        }
+        val enqueued = gattQueue.enqueueAtomicGroup(
+            priority = BleGattOperationQueue.Priority.ARTWORK,
+            groupId = messageId,
+            operations = groupItems
+        )
+        if (!enqueued && callbackInvoked.compareAndSet(false, true)) {
+            onComplete(false)
+        }
+        return enqueued
     }
 
     private fun startObservingNavigationState() {

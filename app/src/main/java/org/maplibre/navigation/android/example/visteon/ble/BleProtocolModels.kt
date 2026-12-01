@@ -12,15 +12,21 @@ object BleMessageType {
     const val COMMAND_RESULT = "cmd_res"
     const val DEVICE_INFO = "dev_info"
 
-    // Reserved for future Day 4+ phases (schema placeholder only; not implemented in Day 3)
-    const val MEDIA_STATE_RESERVED = "media_state"
+    // Day 4 Media & Bounded Artwork Transfer types
+    const val MEDIA_STATE = "media_state"
+    const val ARTWORK_META = "artwork_meta"
+    const val ARTWORK_CHUNK = "artwork_chunk"
+    const val ARTWORK_END = "artwork_end"
+
+    // Backward-compatible alias + reserved call types
+    const val MEDIA_STATE_RESERVED = MEDIA_STATE
     const val CALL_STATE_RESERVED = "call_state"
     const val MEDIA_CMD_RESERVED = "media_cmd"
     const val CALL_CMD_RESERVED = "call_cmd"
 }
 
 /**
- * Supported & reserved ESP32 -> Phone command names.
+ * Supported & reserved Dashboard -> Phone command names.
  */
 object BleCommandName {
     const val PING = "PING"
@@ -29,8 +35,19 @@ object BleCommandName {
     const val UNMUTE_NAV = "UNMUTE_NAV"
     const val STOP_NAV = "STOP_NAV"
 
-    // Reserved future music & call commands
-    val RESERVED_MEDIA_COMMANDS = setOf("MEDIA_PLAY", "MEDIA_PAUSE", "MEDIA_NEXT", "MEDIA_PREV")
+    // Day 4 Media commands
+    const val MEDIA_PLAY = "MEDIA_PLAY"
+    const val MEDIA_PAUSE = "MEDIA_PAUSE"
+    const val MEDIA_NEXT = "MEDIA_NEXT"
+    const val MEDIA_PREV = "MEDIA_PREV"
+    const val MEDIA_SEEK = "MEDIA_SEEK"
+    const val MEDIA_GET_STATE = "MEDIA_GET_STATE"
+    const val MEDIA_VOLUME_UP = "MEDIA_VOLUME_UP"
+    const val MEDIA_VOLUME_DOWN = "MEDIA_VOLUME_DOWN"
+    const val MEDIA_SET_VOLUME = "MEDIA_SET_VOLUME"
+
+    // Reserved future call commands
+    val RESERVED_MEDIA_COMMANDS: Set<String> = emptySet()
     val RESERVED_CALL_COMMANDS = setOf("CALL_ANSWER", "CALL_DECLINE", "CALL_END")
 }
 
@@ -97,6 +114,7 @@ data class BleCommandResultPayload(
     @SerialName("code") val code: String,
     @SerialName("msg") val message: String,
     @SerialName("nav") val navState: BleNavTelemetryPayload? = null,
+    @SerialName("media") val mediaState: BleMediaStatePayload? = null,
     @SerialName("data") val data: Map<String, String> = emptyMap()
 )
 
@@ -110,14 +128,94 @@ data class BleDeviceInfoPayload(
     @SerialName("caps") val capabilities: List<String> = emptyList()
 )
 
-/**
- * Reserved schema placeholder for future media integration. Not actively transmitted in Day 3.
- */
 @Serializable
-data class BleReservedMediaPayload(
+data class BleMediaActionsPayload(
+    @SerialName("play") val canPlay: Boolean = false,
+    @SerialName("pause") val canPause: Boolean = false,
+    @SerialName("next") val canNext: Boolean = false,
+    @SerialName("prev") val canPrevious: Boolean = false,
+    @SerialName("seek") val canSeek: Boolean = false
+)
+
+@Serializable
+data class BleMediaStatePayload(
+    @SerialName("perm") val hasNotificationAccess: Boolean,
+    @SerialName("act") val isSessionActive: Boolean,
+    @SerialName("pkg") val sourcePackage: String? = null,
+    @SerialName("app") val appName: String? = null,
     @SerialName("title") val title: String? = null,
     @SerialName("artist") val artist: String? = null,
-    @SerialName("playing") val playing: Boolean = false
+    @SerialName("album") val album: String? = null,
+    @SerialName("state") val playbackState: String,
+    @SerialName("pos_ms") val positionMs: Long? = null,
+    @SerialName("dur_ms") val durationMs: Long? = null,
+    @SerialName("spd") val playbackSpeed: Float? = null,
+    @SerialName("pos_ts") val positionTimestampMs: Long? = null,
+    @SerialName("acts") val supportedActions: BleMediaActionsPayload = BleMediaActionsPayload(),
+    @SerialName("vol") val currentVolume: Int = 0,
+    @SerialName("max_vol") val maxVolume: Int = 0,
+    @SerialName("art") val artworkAvailable: Boolean = false,
+    @SerialName("art_id") val artworkId: String? = null,
+    @SerialName("ts_ms") val timestampMs: Long
+)
+
+@Serializable
+data class BleArtworkMetaPayload(
+    @SerialName("art_id") val artworkId: String,
+    @SerialName("mime") val mimeType: String,
+    @SerialName("bytes") val totalBytes: Int,
+    @SerialName("w") val width: Int,
+    @SerialName("h") val height: Int,
+    @SerialName("chunks") val totalChunks: Int,
+    @SerialName("chunk_bytes") val maxChunkBytes: Int,
+    @SerialName("sha256") val sha256Full: String
+)
+
+@Serializable
+data class BleArtworkChunkPayload(
+    @SerialName("art_id") val artworkId: String,
+    @SerialName("seq") val sequence: Int,
+    @SerialName("tot") val totalChunks: Int,
+    @SerialName("d") val dataBase64: String
+)
+
+@Serializable
+data class BleArtworkEndPayload(
+    @SerialName("art_id") val artworkId: String,
+    @SerialName("status") val status: String,
+    @SerialName("chunks_sent") val chunksSent: Int
+)
+
+@Serializable
+data class BleMediaEnvelope(
+    @SerialName("v") val version: Int = VisteonBleConstants.PROTOCOL_VERSION,
+    @SerialName("id") val messageId: Int,
+    @SerialName("t") val type: String = BleMessageType.MEDIA_STATE,
+    @SerialName("p") val payload: BleMediaStatePayload
+)
+
+@Serializable
+data class BleArtworkMetaEnvelope(
+    @SerialName("v") val version: Int = VisteonBleConstants.PROTOCOL_VERSION,
+    @SerialName("id") val messageId: Int,
+    @SerialName("t") val type: String = BleMessageType.ARTWORK_META,
+    @SerialName("p") val payload: BleArtworkMetaPayload
+)
+
+@Serializable
+data class BleArtworkChunkEnvelope(
+    @SerialName("v") val version: Int = VisteonBleConstants.PROTOCOL_VERSION,
+    @SerialName("id") val messageId: Int,
+    @SerialName("t") val type: String = BleMessageType.ARTWORK_CHUNK,
+    @SerialName("p") val payload: BleArtworkChunkPayload
+)
+
+@Serializable
+data class BleArtworkEndEnvelope(
+    @SerialName("v") val version: Int = VisteonBleConstants.PROTOCOL_VERSION,
+    @SerialName("id") val messageId: Int,
+    @SerialName("t") val type: String = BleMessageType.ARTWORK_END,
+    @SerialName("p") val payload: BleArtworkEndPayload
 )
 
 /**

@@ -23,7 +23,17 @@ class UtteranceListener extends UtteranceProgressListener {
   }
 
   @Override
+  public void onStop(String utteranceId, boolean interrupted) {
+    speechListener.onDone();
+  }
+
+  @Override
   public void onError(String utteranceId) {
-    // Intentionally empty
+    speechListener.onDone();
+  }
+
+  @Override
+  public void onError(String utteranceId, int errorCode) {
+    speechListener.onDone();
   }
 }

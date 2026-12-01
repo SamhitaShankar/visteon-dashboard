@@ -1,11 +1,12 @@
 package org.maplibre.navigation.android.example.visteon.ble
 
 import org.maplibre.navigation.android.example.visteon.bridge.NavCommandExecutionResult
+import org.maplibre.navigation.android.example.visteon.media.MediaCommandExecutionResult
+import org.maplibre.navigation.android.example.visteon.media.VisteonMediaState
 import org.maplibre.navigation.android.example.visteon.model.VisteonNavigationState
 
 /**
- * Abstraction for navigation operations triggered by remote BLE commands.
- * Allows clean unit testing without Android UI / NavigationView dependencies.
+ * Abstraction for navigation operations triggered by remote Dashboard commands.
  */
 interface NavigationCommandHandler {
     fun currentNavigationState(): VisteonNavigationState
@@ -15,11 +16,29 @@ interface NavigationCommandHandler {
 }
 
 /**
- * Dispatches validated BLE commands, rejects unauthorized or duplicate requests,
- * reserves future media/call commands safely, and produces explicit result payloads.
+ * Abstraction for Android media session & volume operations triggered by remote Dashboard commands.
+ */
+interface MediaCommandHandler {
+    fun currentMediaState(): VisteonMediaState
+    fun onGetMediaStateRequested(state: VisteonMediaState) {}
+    fun play(): MediaCommandExecutionResult
+    fun pause(): MediaCommandExecutionResult
+    fun next(): MediaCommandExecutionResult
+    fun previous(): MediaCommandExecutionResult
+    fun seekTo(positionMs: Long): MediaCommandExecutionResult
+    fun volumeUp(): MediaCommandExecutionResult
+    fun volumeDown(): MediaCommandExecutionResult
+    fun setVolume(volume: Int): MediaCommandExecutionResult
+}
+
+/**
+ * Dispatches validated BLE/RFCOMM commands, rejects unauthorized or duplicate requests,
+ * executes navigation & media controls cleanly, reserves call commands safely,
+ * and produces explicit result payloads.
  */
 class BleCommandDispatcher(
-    private val navHandler: NavigationCommandHandler
+    private val navHandler: NavigationCommandHandler,
+    private val mediaHandler: MediaCommandHandler? = null
 ) {
     private val processedCommandIds = ArrayDeque<Int>()
 
@@ -41,7 +60,7 @@ class BleCommandDispatcher(
                 command = cmdName,
                 ok = false,
                 code = BleStatusCode.UNAUTHORIZED,
-                message = "Command rejected from unauthorized BLE device"
+                message = "Command rejected from unauthorized device"
             )
         }
 
@@ -52,12 +71,13 @@ class BleCommandDispatcher(
                 command = "UNKNOWN",
                 ok = false,
                 code = BleStatusCode.MALFORMED_REQUEST,
-                message = error.message ?: "Malformed BLE command payload"
+                message = error.message ?: "Malformed command payload"
             )
         }
 
         val reqId = envelope.messageId
         val cmdName = envelope.payload.command.trim().uppercase()
+        val args = envelope.payload.args
 
         if (cmdName.isEmpty()) {
             return BleCommandResultPayload(
@@ -142,14 +162,62 @@ class BleCommandDispatcher(
                 )
             }
 
-            in BleCommandName.RESERVED_MEDIA_COMMANDS -> {
+            BleCommandName.MEDIA_GET_STATE -> {
+                val mh = mediaHandler ?: return mediaHandlerUnavailable(reqId, cmdName)
+                val state = mh.currentMediaState()
+                mh.onGetMediaStateRequested(state)
                 BleCommandResultPayload(
                     requestId = reqId,
                     command = cmdName,
-                    ok = false,
-                    code = BleStatusCode.UNSUPPORTED_COMMAND,
-                    message = "Media command '$cmdName' is reserved for future phase"
+                    ok = true,
+                    code = BleStatusCode.OK,
+                    message = if (state.isSessionActive) "Active media snapshot" else "No active media session",
+                    mediaState = BleProtocolCodec.toMediaStatePayload(state),
+                    data = mapOf(
+                        "perm" to state.hasNotificationAccess.toString(),
+                        "state" to state.playbackState.name
+                    )
                 )
+            }
+
+            BleCommandName.MEDIA_PLAY -> executeMediaCommand(reqId, cmdName) { it.play() }
+            BleCommandName.MEDIA_PAUSE -> executeMediaCommand(reqId, cmdName) { it.pause() }
+            BleCommandName.MEDIA_NEXT -> executeMediaCommand(reqId, cmdName) { it.next() }
+            BleCommandName.MEDIA_PREV -> executeMediaCommand(reqId, cmdName) { it.previous() }
+
+            BleCommandName.MEDIA_SEEK -> {
+                val rawPos = args["pos_ms"] ?: args["position_ms"] ?: args["ms"]
+                val posMs = rawPos?.toLongOrNull()
+                if (posMs == null || posMs < 0L) {
+                    BleCommandResultPayload(
+                        requestId = reqId,
+                        command = cmdName,
+                        ok = false,
+                        code = BleStatusCode.MALFORMED_REQUEST,
+                        message = "MEDIA_SEEK requires non-negative integer argument 'pos_ms'"
+                    )
+                } else {
+                    executeMediaCommand(reqId, cmdName) { it.seekTo(posMs) }
+                }
+            }
+
+            BleCommandName.MEDIA_VOLUME_UP -> executeMediaCommand(reqId, cmdName) { it.volumeUp() }
+            BleCommandName.MEDIA_VOLUME_DOWN -> executeMediaCommand(reqId, cmdName) { it.volumeDown() }
+
+            BleCommandName.MEDIA_SET_VOLUME -> {
+                val rawVol = args["vol"] ?: args["volume"] ?: args["level"]
+                val targetVol = rawVol?.toIntOrNull()
+                if (targetVol == null) {
+                    BleCommandResultPayload(
+                        requestId = reqId,
+                        command = cmdName,
+                        ok = false,
+                        code = BleStatusCode.MALFORMED_REQUEST,
+                        message = "MEDIA_SET_VOLUME requires integer argument 'vol'"
+                    )
+                } else {
+                    executeMediaCommand(reqId, cmdName) { it.setVolume(targetVol) }
+                }
             }
 
             in BleCommandName.RESERVED_CALL_COMMANDS -> {
@@ -172,6 +240,40 @@ class BleCommandDispatcher(
                 )
             }
         }
+    }
+
+    private fun executeMediaCommand(
+        reqId: Int,
+        cmdName: String,
+        block: (MediaCommandHandler) -> MediaCommandExecutionResult
+    ): BleCommandResultPayload {
+        val mh = mediaHandler ?: return mediaHandlerUnavailable(reqId, cmdName)
+        val res = block(mh)
+        val extra = buildMap {
+            put("dispatched", res.dispatched.toString())
+            put("confirmed_state_changed", res.confirmedStateChanged.toString())
+            put("playback_state", res.playbackState.name)
+            res.currentVolume?.let { put("vol", it.toString()) }
+            res.maxVolume?.let { put("max_vol", it.toString()) }
+        }
+        return BleCommandResultPayload(
+            requestId = reqId,
+            command = cmdName,
+            ok = res.dispatched,
+            code = res.code,
+            message = res.message,
+            data = extra
+        )
+    }
+
+    private fun mediaHandlerUnavailable(reqId: Int, cmdName: String): BleCommandResultPayload {
+        return BleCommandResultPayload(
+            requestId = reqId,
+            command = cmdName,
+            ok = false,
+            code = BleStatusCode.UNSUPPORTED_COMMAND,
+            message = "Media handler unavailable"
+        )
     }
 
     private fun recordProcessedId(requestId: Int) {

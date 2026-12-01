@@ -59,6 +59,15 @@
             android:name=".visteon.ble.VisteonBleService"
             android:exported="false"
             android:foregroundServiceType="connectedDevice" />
+        <service
+            android:name=".visteon.media.VisteonNotificationListenerService"
+            android:exported="true"
+            android:label="Visteon Dashboard Media &amp; Notifications"
+            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
+            <intent-filter>
+                <action android:name="android.service.notification.NotificationListenerService" />
+            </intent-filter>
+        </service>
         <activity
             android:name=".GraphHopperNavigationActivity"
             android:label="@string/title_graphhopper_navigation">

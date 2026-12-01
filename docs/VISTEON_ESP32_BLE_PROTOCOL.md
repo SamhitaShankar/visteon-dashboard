@@ -150,3 +150,15 @@ Status codes: `"OK"`, `"INVALID_STATE"`, `"UNSUPPORTED_COMMAND"`, `"UNKNOWN_COMM
    - Outgoing telemetry writes coalesce latest `VisteonNavigationState` and enforce `250 ms` minimum send interval + content change detection.
    - Initial snapshot sent immediately upon connection readiness; inactive snapshot sent when navigation ends.
    - Serialized GATT operation queue capped at `32` operations; stale queued telemetry writes are dropped if congested.
+
+---
+
+## 7. Day 4 Media Telemetry, Commands & Bounded Artwork Transfer
+
+The Day 4 media protocol reuses the exact same versioned JSON message schema (`media_state`, `artwork_meta`, `artwork_chunk`, `artwork_end`, and `MEDIA_*` commands over `RX Control` / `TX Telemetry`), framed identically over BLE packet headers (`4`-byte ATT framing).
+
+- **BLE Queue Priority:** `CONTROL > TELEMETRY > ARTWORK` inside `BleGattOperationQueue`.
+- **BLE Artwork Chunk Cap:** `450 B` raw JPEG bytes per `artwork_chunk` payload (`<= 24 KB` total compressed JPEG, max `256x256` px, SHA-256 verified), paced 1 chunk at a time at lowest `ARTWORK` priority so BLE notifications for navigation maneuvers and command ACKs are never starved.
+- **Media Commands:** `MEDIA_PLAY`, `MEDIA_PAUSE`, `MEDIA_NEXT`, `MEDIA_PREV`, `MEDIA_SEEK` (`pos_ms`), `MEDIA_GET_STATE`, `MEDIA_VOLUME_UP`, `MEDIA_VOLUME_DOWN`, `MEDIA_SET_VOLUME` (`vol`). Call commands (`CALL_ANSWER`, `CALL_DECLINE`, `CALL_END`) remain reserved (`UNSUPPORTED_COMMAND`).
+- **Progress Extrapolation:** `media_state` is coalesced (not sent every second); `pos_ts` uses Android `SystemClock.elapsedRealtime()` monotonic ms. Receivers extrapolate playing progress independently using their own local monotonic clock from packet receipt time rather than assuming synchronized clocks.
+- See [VISTEON_BLUETOOTH_CLASSIC_PROTOCOL.md](VISTEON_BLUETOOTH_CLASSIC_PROTOCOL.md) Section 6 for complete JSON field definitions.

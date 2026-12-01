@@ -53,6 +53,10 @@ object BluetoothClassicManager : VisteonDashboardTransport {
     override val isReady: Boolean
         get() = _uiState.value.connectionState == DashboardConnectionState.READY
 
+    override fun maxArtworkRawChunkBytes(): Int {
+        return org.maplibre.navigation.android.example.visteon.media.VisteonArtworkProcessor.RFCOMM_RAW_CHUNK_BYTES
+    }
+
     private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val writerExecutor = Executors.newSingleThreadExecutor { runnable ->
         Thread(runnable, "VisteonRfcommWriter").apply { isDaemon = true }
@@ -480,6 +484,58 @@ object BluetoothClassicManager : VisteonDashboardTransport {
         return true
     }
 
+    override fun sendMediaStateFrame(messageId: Int, jsonBytes: ByteArray): Boolean {
+        if (!isReady) return false
+        val framed = try {
+            RfcommFrameCodec.encodeFrame(jsonBytes)
+        } catch (e: Exception) {
+            incrementCounters { it.copy(txErrors = it.txErrors + 1) }
+            logEvent("RFCOMM media frame encode error: ${e.message}")
+            return false
+        }
+        val queued = writeQueue.enqueue(
+            id = messageId,
+            priority = RfcommWriteQueue.Priority.MEDIA,
+            frameBytes = framed
+        )
+        updateQueueStats()
+        if (!queued) {
+            incrementCounters { it.copy(txErrors = it.txErrors + 1) }
+            return false
+        }
+        scheduleWriterDrain()
+        return true
+    }
+
+    override fun sendArtworkFrame(messageId: Int, jsonBytes: ByteArray, onComplete: (Boolean) -> Unit): Boolean {
+        if (!isReady) {
+            onComplete(false)
+            return false
+        }
+        val framed = try {
+            RfcommFrameCodec.encodeFrame(jsonBytes)
+        } catch (e: Exception) {
+            incrementCounters { it.copy(txErrors = it.txErrors + 1) }
+            logEvent("RFCOMM artwork frame encode error: ${e.message}")
+            onComplete(false)
+            return false
+        }
+        val queued = writeQueue.enqueue(
+            id = messageId,
+            priority = RfcommWriteQueue.Priority.ARTWORK,
+            frameBytes = framed,
+            onComplete = onComplete
+        )
+        updateQueueStats()
+        if (!queued) {
+            incrementCounters { it.copy(txErrors = it.txErrors + 1) }
+            onComplete(false)
+            return false
+        }
+        scheduleWriterDrain()
+        return true
+    }
+
     fun updateLoopbackUi(summary: String, report: RfcommVerificationReport?) {
         incrementCounters { it.copy(loopbackRuns = it.loopbackRuns + 1) }
         _uiState.value = _uiState.value.copy(
@@ -629,14 +685,14 @@ object BluetoothClassicManager : VisteonDashboardTransport {
                     val item = writeQueue.takeNextToWrite() ?: break
                     val output = activeOutput
                     if (output == null || !isReady) {
-                        writeQueue.finishInFlight()
+                        writeQueue.finishInFlight(false)
                         break
                     }
                     try {
                         // Complete atomic frame write before releasing in-flight slot
                         output.write(item.frameBytes)
                         output.flush()
-                        writeQueue.finishInFlight()
+                        writeQueue.finishInFlight(true)
                         incrementCounters {
                             it.copy(
                                 txMessages = it.txMessages + 1,
@@ -646,7 +702,7 @@ object BluetoothClassicManager : VisteonDashboardTransport {
                             )
                         }
                     } catch (ioe: IOException) {
-                        writeQueue.finishInFlight()
+                        writeQueue.finishInFlight(false)
                         incrementCounters { it.copy(txErrors = it.txErrors + 1) }
                         if (!manualDisconnectRequested) {
                             closeSocketAndStreams()

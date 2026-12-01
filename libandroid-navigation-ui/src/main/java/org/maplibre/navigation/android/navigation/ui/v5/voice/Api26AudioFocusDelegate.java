@@ -1,5 +1,6 @@
 package org.maplibre.navigation.android.navigation.ui.v5.voice;
 
+import android.media.AudioAttributes;
 import android.media.AudioFocusRequest;
 import android.media.AudioManager;
 import android.os.Build;
@@ -12,19 +13,32 @@ class Api26AudioFocusDelegate implements AudioFocusDelegate {
 
   private final AudioManager audioManager;
   private final AudioFocusRequest audioFocusRequest;
+  private boolean hasAudioFocus = false;
 
   Api26AudioFocusDelegate(AudioManager audioManager) {
     this.audioManager = audioManager;
-    audioFocusRequest = new AudioFocusRequest.Builder(FOCUS_GAIN).build();
+    AudioAttributes attributes = new AudioAttributes.Builder()
+      .setUsage(AudioAttributes.USAGE_ASSISTANCE_NAVIGATION_GUIDANCE)
+      .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+      .build();
+    audioFocusRequest = new AudioFocusRequest.Builder(FOCUS_GAIN)
+      .setAudioAttributes(attributes)
+      .build();
   }
 
   @Override
-  public void requestFocus() {
-    audioManager.requestAudioFocus(audioFocusRequest);
+  public synchronized void requestFocus() {
+    if (audioManager != null && !hasAudioFocus) {
+      int result = audioManager.requestAudioFocus(audioFocusRequest);
+      hasAudioFocus = (result == AudioManager.AUDIOFOCUS_REQUEST_GRANTED);
+    }
   }
 
   @Override
-  public void abandonFocus() {
-    audioManager.abandonAudioFocusRequest(audioFocusRequest);
+  public synchronized void abandonFocus() {
+    if (audioManager != null && hasAudioFocus) {
+      audioManager.abandonAudioFocusRequest(audioFocusRequest);
+      hasAudioFocus = false;
+    }
   }
 }

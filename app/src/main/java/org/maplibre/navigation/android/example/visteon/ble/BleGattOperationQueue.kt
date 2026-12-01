@@ -18,7 +18,8 @@ class BleGattOperationQueue(
 ) {
     enum class Priority {
         CONTROL,    // MTU, service discovery, CCCD subscribe, command responses, device info
-        TELEMETRY   // Nav telemetry packets (coalesceable/droppable atomically by whole message)
+        TELEMETRY,  // Nav telemetry (and media_state) packets
+        ARTWORK     // Lowest priority: bounded chunked album artwork transfers
     }
 
     data class QueuedOperation(
@@ -106,6 +107,8 @@ class BleGattOperationQueue(
 
         if (priority == Priority.CONTROL) {
             insertControlGroupWithPriorityLocked(queuedOps)
+        } else if (priority == Priority.TELEMETRY) {
+            insertTelemetryBeforeArtworkLocked(queuedOps)
         } else {
             queuedOps.forEach { queue.addLast(it) }
         }
@@ -242,9 +245,35 @@ class BleGattOperationQueue(
         queue.addAll(list)
     }
 
+    private fun insertTelemetryBeforeArtworkLocked(telemetryOps: List<QueuedOperation>) {
+        // Place navigation/media telemetry ahead of any unstarted queued ARTWORK operations
+        val list = queue.toMutableList()
+        var insertIndex = 0
+        for (i in list.indices) {
+            if (list[i].priority != Priority.ARTWORK) {
+                insertIndex = i + 1
+            } else {
+                break
+            }
+        }
+        list.addAll(insertIndex, telemetryOps)
+        queue.clear()
+        queue.addAll(list)
+    }
+
     private fun shedOldestUnstartedTelemetryGroupLocked(): Boolean {
         val protectedGroupId = startedTelemetryGroupId
         val activeGroupId = activeOp?.groupId
+
+        // Shed lowest-priority ARTWORK items first before touching telemetry
+        val artworkCandidate = queue.firstOrNull { op ->
+            op.priority == Priority.ARTWORK && op.id != activeOp?.id
+        }
+        if (artworkCandidate != null) {
+            queue.remove(artworkCandidate)
+            artworkCandidate.onDone(false)
+            return true
+        }
 
         // Find first telemetry item whose group has not started transmitting
         val candidate = queue.firstOrNull { op ->

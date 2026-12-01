@@ -6,7 +6,9 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.graphics.Color
+import android.os.SystemClock
 import android.view.View
+import android.widget.SeekBar
 import android.widget.Toast
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.DefaultLifecycleObserver
@@ -15,6 +17,12 @@ import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.recyclerview.widget.LinearLayoutManager
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import org.maplibre.navigation.android.example.BuildConfig
 import org.maplibre.navigation.android.example.databinding.ActivityVisteonBleDiagnosticsBinding
@@ -24,6 +32,12 @@ import org.maplibre.navigation.android.example.visteon.comm.DashboardConnectionS
 import org.maplibre.navigation.android.example.visteon.comm.VisteonCommCoordinator
 import org.maplibre.navigation.android.example.visteon.comm.VisteonCommUiState
 import org.maplibre.navigation.android.example.visteon.comm.VisteonTransportType
+import org.maplibre.navigation.android.example.visteon.media.ArtworkTransferState
+import org.maplibre.navigation.android.example.visteon.media.MediaPlaybackState
+import org.maplibre.navigation.android.example.visteon.media.VisteonMediaManager
+import org.maplibre.navigation.android.example.visteon.media.VisteonMediaState
+import org.maplibre.navigation.android.example.visteon.media.VisteonNotificationListenerService
+import java.util.Locale
 
 /**
  * Shared ViewBinding controller driving both [VisteonBleDiagnosticsActivity] and
@@ -45,6 +59,8 @@ class VisteonBleDiagnosticsController(
     private lateinit var classicDiscoveredAdapter: ClassicDeviceAdapter
     private var receiverRegistered = false
     private var isUpdatingTransportUi = false
+    private var isTrackingSeekBar = false
+    private var observeJob: Job? = null
 
     private val bluetoothStateReceiver = object : BroadcastReceiver() {
         override fun onReceive(ctx: Context?, intent: Intent?) {
@@ -60,6 +76,7 @@ class VisteonBleDiagnosticsController(
         lifecycleOwner.lifecycle.addObserver(this)
         setupDeviceLists()
         setupControls()
+        setupMediaDiagnosticsControls()
         setupDebugLoopbackControls()
         observeCommState()
     }
@@ -71,6 +88,7 @@ class VisteonBleDiagnosticsController(
 
     override fun onResume(owner: LifecycleOwner) {
         VisteonCommCoordinator.refreshEnvironmentStatus()
+        VisteonMediaManager.onNotificationAccessChanged()
     }
 
     override fun onStop(owner: LifecycleOwner) {
@@ -78,6 +96,8 @@ class VisteonBleDiagnosticsController(
     }
 
     override fun onDestroy(owner: LifecycleOwner) {
+        observeJob?.cancel()
+        observeJob = null
         unregisterBluetoothReceiverSafely()
         owner.lifecycle.removeObserver(this)
     }
@@ -233,7 +253,7 @@ class VisteonBleDiagnosticsController(
         binding.btnLoopMute.setOnClickListener { dispatchLoopCmd(BleCommandName.MUTE_NAV) }
         binding.btnLoopUnmute.setOnClickListener { dispatchLoopCmd(BleCommandName.UNMUTE_NAV) }
         binding.btnLoopStopNav.setOnClickListener { dispatchLoopCmd(BleCommandName.STOP_NAV) }
-        binding.btnLoopReservedMedia.setOnClickListener { dispatchLoopCmd("MEDIA_PLAY") }
+        binding.btnLoopReservedMedia.setOnClickListener { dispatchLoopCmd("CALL_ANSWER") }
 
         binding.btnRunProtocolTest.setOnClickListener {
             if (VisteonCommCoordinator.uiState.value.selectedTransport == VisteonTransportType.BLUETOOTH_CLASSIC_RFCOMM) {
@@ -248,11 +268,113 @@ class VisteonBleDiagnosticsController(
         }
     }
 
+    private fun setupMediaDiagnosticsControls() {
+        binding.btnNotificationAccessSettings.setOnClickListener {
+            runCatching {
+                context.startActivity(VisteonNotificationListenerService.createNotificationAccessSettingsIntent())
+            }.onFailure {
+                Toast.makeText(context, "Unable to open Notification Access settings", Toast.LENGTH_SHORT).show()
+            }
+        }
+
+        binding.btnMediaRefresh.setOnClickListener {
+            VisteonMediaManager.refreshActiveSessions()
+        }
+
+        binding.btnMediaPrev.setOnClickListener {
+            VisteonCommCoordinator.runLoopbackCommand(BleCommandName.MEDIA_PREV)
+        }
+
+        binding.btnMediaPlayPause.setOnClickListener {
+            val state = VisteonCommCoordinator.uiState.value.mediaState.playbackState
+            val cmd = if (state == MediaPlaybackState.PLAYING || state == MediaPlaybackState.BUFFERING) {
+                BleCommandName.MEDIA_PAUSE
+            } else {
+                BleCommandName.MEDIA_PLAY
+            }
+            VisteonCommCoordinator.runLoopbackCommand(cmd)
+        }
+
+        binding.btnMediaNext.setOnClickListener {
+            VisteonCommCoordinator.runLoopbackCommand(BleCommandName.MEDIA_NEXT)
+        }
+
+        binding.btnMediaVolDown.setOnClickListener {
+            VisteonCommCoordinator.runLoopbackCommand(BleCommandName.MEDIA_VOLUME_DOWN)
+        }
+
+        binding.btnMediaVolUp.setOnClickListener {
+            VisteonCommCoordinator.runLoopbackCommand(BleCommandName.MEDIA_VOLUME_UP)
+        }
+
+        binding.btnVerifyMediaProtocol.setOnClickListener {
+            val passed = VisteonCommCoordinator.runMediaAndArtworkLoopbackVerification()
+            Toast.makeText(
+                context,
+                "Media & Artwork Loopback: ${if (passed) "PASS" else "FAIL"}",
+                Toast.LENGTH_SHORT
+            ).show()
+        }
+
+        binding.seekBarMedia.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
+                if (!fromUser) return
+                val duration = VisteonCommCoordinator.uiState.value.mediaState.durationMs ?: 0L
+                if (duration > 0L) {
+                    val targetMs = (duration * progress) / 1000L
+                    binding.tvMediaPlaybackPosition.text =
+                        "Seeking: ${formatDurationMs(targetMs)} / ${formatDurationMs(duration)}"
+                }
+            }
+
+            override fun onStartTrackingTouch(seekBar: SeekBar?) {
+                isTrackingSeekBar = true
+            }
+
+            override fun onStopTrackingTouch(seekBar: SeekBar?) {
+                isTrackingSeekBar = false
+                val duration = VisteonCommCoordinator.uiState.value.mediaState.durationMs ?: return
+                if (duration <= 0L || seekBar == null) return
+                val targetMs = (duration * seekBar.progress) / 1000L
+                VisteonCommCoordinator.runLoopbackCommand(
+                    BleCommandName.MEDIA_SEEK,
+                    mapOf("pos_ms" to targetMs.toString())
+                )
+            }
+        })
+    }
+
     private fun observeCommState() {
-        lifecycleOwner.lifecycleScope.launch {
+        observeJob?.cancel()
+        observeJob = lifecycleOwner.lifecycleScope.launch {
             lifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
-                VisteonCommCoordinator.uiState.collect { ui ->
-                    renderState(ui)
+                launch {
+                    VisteonCommCoordinator.uiState.collect { ui ->
+                        renderState(ui)
+                    }
+                }
+                launch {
+                    VisteonMediaManager.activeArtworkPreview.collect { bitmap ->
+                        if (bitmap != null && !bitmap.isRecycled) {
+                            binding.ivMediaArtwork.setImageBitmap(bitmap)
+                        } else {
+                            binding.ivMediaArtwork.setImageDrawable(null)
+                        }
+                    }
+                }
+                launch {
+                    VisteonCommCoordinator.uiState
+                        .map { it.mediaState }
+                        .distinctUntilChanged()
+                        .collectLatest { ms ->
+                            renderMediaPlaybackProgress(ms)
+                            if (ms.isSessionActive && ms.playbackState == MediaPlaybackState.PLAYING) {
+                                while (isActive) {
+                                    delay(1000L)
+                                    renderMediaPlaybackProgress(VisteonCommCoordinator.uiState.value.mediaState)
+                                }
+                            }
+                        }
                 }
             }
         }
@@ -304,8 +426,82 @@ class VisteonBleDiagnosticsController(
         binding.tvTelemetryHeader.text = "Latest Outgoing Navigation Payload ($txSourceTag | $frameInfo)"
         binding.tvLatestTelemetryJson.text = ui.latestOutgoingTelemetryJson ?: "(none yet)"
 
+        renderMediaPanel(ui)
+
         binding.tvCommandLogs.text = if (ui.commandLogs.isEmpty()) "(none)" else ui.commandLogs.asReversed().joinToString("\n")
         binding.tvDiagnosticLogs.text = if (ui.diagnosticLogs.isEmpty()) "(none)" else ui.diagnosticLogs.asReversed().joinToString("\n")
+    }
+
+    private fun renderMediaPanel(ui: VisteonCommUiState) {
+        val ms = ui.mediaState
+        val accessGranted = ms.hasNotificationAccess
+        binding.tvMediaAccessStatus.text = "Notification Access: ${if (accessGranted) "GRANTED" else "DENIED"}"
+        binding.tvMediaAccessStatus.setTextColor(
+            Color.parseColor(if (accessGranted) "#2E7D32" else "#C62828")
+        )
+        binding.btnNotificationAccessSettings.text = if (accessGranted) "Settings" else "Grant Access"
+
+        val sessionLabel = ms.appName ?: ms.sourcePackage ?: "None"
+        binding.tvMediaAppSession.text =
+            "Session: $sessionLabel (${if (ms.isSessionActive) "ACTIVE" else "INACTIVE"})"
+
+        val trackTitle = ms.title?.takeIf { it.isNotBlank() } ?: "No active media track"
+        val artistAlbum = listOfNotNull(
+            ms.artist?.takeIf { it.isNotBlank() },
+            ms.album?.takeIf { it.isNotBlank() }
+        ).joinToString(" • ")
+        binding.tvMediaMetadata.text = if (artistAlbum.isNotBlank()) {
+            "$trackTitle\n$artistAlbum"
+        } else {
+            trackTitle
+        }
+
+        val art = ui.artworkTransferProgress
+        val artChunks = if (art.totalChunks > 0) " (${art.chunksSent}/${art.totalChunks}, ${art.totalBytes} B)" else ""
+        binding.tvArtworkStatus.text = "Artwork: ${art.state.name}$artChunks — ${art.message}"
+        binding.tvArtworkStatus.setTextColor(
+            when (art.state) {
+                ArtworkTransferState.COMPLETE -> Color.parseColor("#2E7D32")
+                ArtworkTransferState.ERROR -> Color.parseColor("#C62828")
+                ArtworkTransferState.CANCELED -> Color.parseColor("#EF6C00")
+                else -> Color.parseColor("#555555")
+            }
+        )
+
+        renderMediaPlaybackProgress(ms)
+
+        val isPlaying = ms.playbackState == MediaPlaybackState.PLAYING ||
+            ms.playbackState == MediaPlaybackState.BUFFERING
+        binding.btnMediaPlayPause.text = if (isPlaying) "Pause" else "Play"
+        binding.btnMediaPlayPause.isEnabled = ms.isSessionActive &&
+            (if (isPlaying) ms.supportedActions.canPause else ms.supportedActions.canPlay)
+        binding.btnMediaPrev.isEnabled = ms.isSessionActive && ms.supportedActions.canPrevious
+        binding.btnMediaNext.isEnabled = ms.isSessionActive && ms.supportedActions.canNext
+
+        binding.tvMediaVolume.text = "Media Vol: ${ms.currentVolume} / ${ms.maxVolume}"
+        binding.tvMediaLoopbackSummary.text = ui.mediaLoopbackSummary ?: "Loopback: not run"
+        binding.tvLatestMediaJson.text = ui.latestOutgoingMediaJson ?: "No media_state sent yet."
+    }
+
+    private fun renderMediaPlaybackProgress(ms: VisteonMediaState) {
+        if (isTrackingSeekBar) return
+        val durMs = if (ms.isSessionActive) (ms.durationMs ?: 0L).coerceAtLeast(0L) else 0L
+        val posMs = ms.computeCurrentPositionMs(SystemClock.elapsedRealtime())
+        binding.tvMediaPlaybackPosition.text =
+            "State: ${ms.playbackState.name} | ${formatDurationMs(posMs)} / ${formatDurationMs(durMs)}"
+        binding.seekBarMedia.isEnabled = ms.isSessionActive && ms.supportedActions.canSeek && durMs > 0L
+        binding.seekBarMedia.progress = if (durMs > 0L) {
+            ((posMs.coerceIn(0L, durMs) * 1000L) / durMs).toInt()
+        } else {
+            0
+        }
+    }
+
+    private fun formatDurationMs(ms: Long): String {
+        val totalSec = (ms.coerceAtLeast(0L)) / 1000L
+        val minutes = totalSec / 60L
+        val seconds = totalSec % 60L
+        return String.format(Locale.US, "%02d:%02d", minutes, seconds)
     }
 
     private fun renderClassicPanel(ui: VisteonCommUiState) {

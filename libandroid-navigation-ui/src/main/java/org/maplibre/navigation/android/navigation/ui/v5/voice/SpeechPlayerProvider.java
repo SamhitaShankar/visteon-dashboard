@@ -30,6 +30,7 @@ public class SpeechPlayerProvider {
   private AndroidSpeechPlayer androidSpeechPlayer;
   private List<SpeechPlayer> speechPlayers = new ArrayList<>(2);
   private ConnectivityStatusProvider connectivityStatus;
+  private SpeechAudioFocusManager audioFocusManager;
 
   /**
    * Constructed when creating an instance of {@link NavigationSpeechPlayer}.
@@ -63,11 +64,17 @@ public class SpeechPlayerProvider {
     for (SpeechPlayer player : speechPlayers) {
       player.setMuted(isMuted);
     }
+    if (isMuted && audioFocusManager != null) {
+      audioFocusManager.abandonAudioFocus();
+    }
   }
 
   void onOffRoute() {
     for (SpeechPlayer player : speechPlayers) {
       player.onOffRoute();
+    }
+    if (audioFocusManager != null) {
+      audioFocusManager.abandonAudioFocus();
     }
   }
 
@@ -75,12 +82,15 @@ public class SpeechPlayerProvider {
     for (SpeechPlayer player : speechPlayers) {
       player.onDestroy();
     }
+    if (audioFocusManager != null) {
+      audioFocusManager.abandonAudioFocus();
+    }
   }
 
   private void initialize(@NonNull Context context, String language,
                           boolean voiceLanguageSupported) {
     AudioFocusDelegateProvider provider = buildAudioFocusDelegateProvider(context);
-    SpeechAudioFocusManager audioFocusManager = new SpeechAudioFocusManager(provider);
+    audioFocusManager = new SpeechAudioFocusManager(provider);
     SpeechListener speechListener = new NavigationSpeechListener(this, audioFocusManager);
     initializeAndroidSpeechPlayer(context, language, speechListener);
     connectivityStatus = new ConnectivityStatusProvider(context);

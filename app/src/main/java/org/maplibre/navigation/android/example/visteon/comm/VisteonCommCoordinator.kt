@@ -10,19 +10,26 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
 import org.maplibre.navigation.android.example.BuildConfig
 import org.maplibre.navigation.android.example.visteon.ble.AuthorizedDeviceStore
+import org.maplibre.navigation.android.example.visteon.ble.BleArtworkChunkPayload
+import org.maplibre.navigation.android.example.visteon.ble.BleArtworkEndPayload
+import org.maplibre.navigation.android.example.visteon.ble.BleArtworkMetaPayload
 import org.maplibre.navigation.android.example.visteon.ble.BleCommandDispatcher
 import org.maplibre.navigation.android.example.visteon.ble.BleCommandName
 import org.maplibre.navigation.android.example.visteon.ble.BleCommandResultPayload
 import org.maplibre.navigation.android.example.visteon.ble.BleDualMtuVerificationReport
+import org.maplibre.navigation.android.example.visteon.ble.BleMediaEnvelope
 import org.maplibre.navigation.android.example.visteon.ble.BlePacketFramer
 import org.maplibre.navigation.android.example.visteon.ble.BlePacketReassembler
 import org.maplibre.navigation.android.example.visteon.ble.BlePermissionHelper
 import org.maplibre.navigation.android.example.visteon.ble.BleProtocolCodec
 import org.maplibre.navigation.android.example.visteon.ble.BleProtocolVerificationRunner
 import org.maplibre.navigation.android.example.visteon.ble.BleStatusCode
+import org.maplibre.navigation.android.example.visteon.ble.MediaCommandHandler
 import org.maplibre.navigation.android.example.visteon.ble.NavigationCommandHandler
 import org.maplibre.navigation.android.example.visteon.ble.SharedPreferencesAuthorizedDeviceStore
 import org.maplibre.navigation.android.example.visteon.ble.VisteonBleConstants
@@ -37,6 +44,14 @@ import org.maplibre.navigation.android.example.visteon.classic.RfcommFrameDecode
 import org.maplibre.navigation.android.example.visteon.classic.RfcommProtocolVerificationRunner
 import org.maplibre.navigation.android.example.visteon.classic.RfcommVerificationReport
 import org.maplibre.navigation.android.example.visteon.classic.VisteonClassicConstants
+import org.maplibre.navigation.android.example.visteon.media.ArtworkTransferProgress
+import org.maplibre.navigation.android.example.visteon.media.ArtworkTransferReassembler
+import org.maplibre.navigation.android.example.visteon.media.ArtworkTransferState
+import org.maplibre.navigation.android.example.visteon.media.MediaCommandExecutionResult
+import org.maplibre.navigation.android.example.visteon.media.PreparedArtwork
+import org.maplibre.navigation.android.example.visteon.media.VisteonArtworkProcessor
+import org.maplibre.navigation.android.example.visteon.media.VisteonMediaManager
+import org.maplibre.navigation.android.example.visteon.media.VisteonMediaState
 import org.maplibre.navigation.android.example.visteon.model.VisteonNavigationState
 import timber.log.Timber
 import java.text.SimpleDateFormat
@@ -44,6 +59,7 @@ import java.util.Date
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import kotlin.coroutines.resume
 
 data class VisteonCommUiState(
     val selectedTransport: VisteonTransportType = VisteonTransportType.BLUETOOTH_CLASSIC_RFCOMM,
@@ -55,6 +71,10 @@ data class VisteonCommUiState(
     val latestOutgoingTelemetryJson: String? = null,
     val latestOutgoingPayloadBytes: Int = 0,
     val latestOutgoingBlePackets: Int = 0,
+    val latestOutgoingMediaJson: String? = null,
+    val mediaState: VisteonMediaState = VisteonMediaState(),
+    val artworkTransferProgress: ArtworkTransferProgress = ArtworkTransferProgress(),
+    val mediaLoopbackSummary: String? = null,
     val classicState: BluetoothClassicUiState = BluetoothClassicUiState(),
     val bleState: VisteonBleUiState = VisteonBleUiState(),
     val commandLogs: List<String> = emptyList(),
@@ -64,9 +84,9 @@ data class VisteonCommUiState(
 /**
  * Unified Dashboard communication coordinator managing:
  * - Single active physical transport (Bluetooth Classic RFCOMM primary, BLE GATT alternative).
- * - Single subscription to [VisteonNavigationBridge.navigationState].
- * - Single extensible [BleCommandDispatcher] and navigation control integration.
- * - Coalesced latest-state telemetry + initial snapshot on readiness.
+ * - Single subscription to [VisteonNavigationBridge.navigationState] and [VisteonMediaManager.mediaState].
+ * - Single extensible [BleCommandDispatcher] supporting navigation and media controls.
+ * - Coalesced nav/media telemetry + paced low-priority chunked artwork transfers.
  */
 object VisteonCommCoordinator : VisteonTransportCallbacks {
 
@@ -83,9 +103,12 @@ object VisteonCommCoordinator : VisteonTransportCallbacks {
 
     private var authorizedStore: AuthorizedDeviceStore? = null
     private var navSubJob: Job? = null
+    private var mediaSubJob: Job? = null
     private var bleSubJob: Job? = null
     private var classicSubJob: Job? = null
     private var coalesceJob: Job? = null
+    private var mediaCoalesceJob: Job? = null
+    private var artworkTransferJob: Job? = null
 
     @Volatile
     private var lastSentSignature: String? = null
@@ -99,7 +122,22 @@ object VisteonCommCoordinator : VisteonTransportCallbacks {
     @Volatile
     private var pendingState: VisteonNavigationState? = null
 
-    private val commandDispatcher = BleCommandDispatcher(object : NavigationCommandHandler {
+    @Volatile
+    private var lastSentMediaSignature: String? = null
+
+    @Volatile
+    private var lastMediaSentTimeMs: Long = 0L
+
+    @Volatile
+    private var pendingMediaState: VisteonMediaState? = null
+
+    @Volatile
+    private var lastTransferredArtworkId: String? = null
+
+    @Volatile
+    private var activeArtworkTransferId: String? = null
+
+    private val navHandler = object : NavigationCommandHandler {
         override fun currentNavigationState(): VisteonNavigationState {
             return VisteonNavigationBridge.navigationState.value
         }
@@ -117,7 +155,37 @@ object VisteonCommCoordinator : VisteonTransportCallbacks {
         override fun stopNavigation(): NavCommandExecutionResult {
             return VisteonNavigationBridge.requestStopNavigation()
         }
-    })
+    }
+
+    private val mediaHandler = object : MediaCommandHandler {
+        override fun currentMediaState(): VisteonMediaState {
+            return VisteonMediaManager.mediaState.value
+        }
+
+        override fun onGetMediaStateRequested(state: VisteonMediaState) {
+            activePhysicalTransport()?.takeIf { it.isReady }?.let { transport ->
+                pushMediaToTransport(transport, state, forceSend = true)
+                state.artworkId?.let { artId ->
+                    if (artId != lastTransferredArtworkId) {
+                        VisteonMediaManager.getPreparedArtwork(artId)?.let { prepared ->
+                            startArtworkTransfer(transport, prepared)
+                        }
+                    }
+                }
+            }
+        }
+
+        override fun play(): MediaCommandExecutionResult = VisteonMediaManager.play()
+        override fun pause(): MediaCommandExecutionResult = VisteonMediaManager.pause()
+        override fun next(): MediaCommandExecutionResult = VisteonMediaManager.next()
+        override fun previous(): MediaCommandExecutionResult = VisteonMediaManager.previous()
+        override fun seekTo(positionMs: Long): MediaCommandExecutionResult = VisteonMediaManager.seekTo(positionMs)
+        override fun volumeUp(): MediaCommandExecutionResult = VisteonMediaManager.volumeUp()
+        override fun volumeDown(): MediaCommandExecutionResult = VisteonMediaManager.volumeDown()
+        override fun setVolume(volume: Int): MediaCommandExecutionResult = VisteonMediaManager.setVolume(volume)
+    }
+
+    private val commandDispatcher = BleCommandDispatcher(navHandler, mediaHandler)
 
     fun init(context: Context) {
         val app = context.applicationContext
@@ -126,6 +194,7 @@ object VisteonCommCoordinator : VisteonTransportCallbacks {
             authorizedStore = SharedPreferencesAuthorizedDeviceStore(app)
         }
 
+        VisteonMediaManager.init(app)
         BluetoothClassicManager.init(app, this)
         VisteonBleManager.initWithCoordinator(app, this)
         refreshEnvironmentStatus()
@@ -133,7 +202,8 @@ object VisteonCommCoordinator : VisteonTransportCallbacks {
         if (initialized.compareAndSet(false, true)) {
             observeTransports()
             observeNavigationTelemetry()
-            appendDiagnosticLog("SYSTEM", "VisteonCommCoordinator initialized (default=Bluetooth Classic RFCOMM)")
+            observeMediaTelemetry()
+            appendDiagnosticLog("SYSTEM", "VisteonCommCoordinator initialized (Classic RFCOMM primary + Media ready)")
         }
     }
 
@@ -141,19 +211,27 @@ object VisteonCommCoordinator : VisteonTransportCallbacks {
         val current = _uiState.value.selectedTransport
         if (current == transport) return
 
-        // Enforce single active physical transport at a time
+        cancelActiveArtworkTransfer(sendCancelFrame = false)
         when (current) {
             VisteonTransportType.BLUETOOTH_CLASSIC_RFCOMM -> BluetoothClassicManager.disconnect(manual = true)
             VisteonTransportType.BLE_GATT -> VisteonBleManager.disconnect(manual = true)
         }
 
         coalesceJob?.cancel()
+        mediaCoalesceJob?.cancel()
         pendingState = null
+        pendingMediaState = null
         lastSentSignature = null
         lastSentTransitionKey = null
+        lastSentMediaSignature = null
+        lastTransferredArtworkId = null
         commandDispatcher.resetSession()
 
         _uiState.value = _uiState.value.copy(selectedTransport = transport)
+        if (_uiState.value.liveTelemetryInspectionEnabled) {
+            updateLocalTelemetryPreview(VisteonNavigationBridge.navigationState.value)
+            updateLocalMediaPreview(VisteonMediaManager.mediaState.value)
+        }
         appendDiagnosticLog("TRANSPORT", "Switched active transport -> ${transport.displayName}")
     }
 
@@ -166,6 +244,7 @@ object VisteonCommCoordinator : VisteonTransportCallbacks {
 
         BluetoothClassicManager.refreshEnvironmentStatus()
         VisteonBleManager.refreshEnvironmentStatus()
+        VisteonMediaManager.refreshActiveSessions()
 
         _uiState.value = _uiState.value.copy(
             isBluetoothAdapterAvailable = adapter != null,
@@ -179,9 +258,14 @@ object VisteonCommCoordinator : VisteonTransportCallbacks {
         BluetoothClassicManager.onBluetoothAdapterStateChanged(state)
         VisteonBleManager.onBluetoothAdapterStateChanged(state)
         if (state == BluetoothAdapter.STATE_OFF || state == BluetoothAdapter.STATE_TURNING_OFF) {
+            cancelActiveArtworkTransfer(sendCancelFrame = false)
             coalesceJob?.cancel()
+            mediaCoalesceJob?.cancel()
             pendingState = null
+            pendingMediaState = null
             lastSentSignature = null
+            lastSentMediaSignature = null
+            lastTransferredArtworkId = null
         }
         refreshEnvironmentStatus()
     }
@@ -191,6 +275,7 @@ object VisteonCommCoordinator : VisteonTransportCallbacks {
         VisteonBleManager.setLiveTelemetryInspectionEnabled(enabled)
         if (enabled) {
             updateLocalTelemetryPreview(VisteonNavigationBridge.navigationState.value)
+            updateLocalMediaPreview(VisteonMediaManager.mediaState.value)
         }
     }
 
@@ -241,57 +326,80 @@ object VisteonCommCoordinator : VisteonTransportCallbacks {
     }
 
     fun disconnectActiveTransport() {
+        cancelActiveArtworkTransfer(sendCancelFrame = false)
         when (_uiState.value.selectedTransport) {
             VisteonTransportType.BLUETOOTH_CLASSIC_RFCOMM -> BluetoothClassicManager.disconnect(manual = true)
             VisteonTransportType.BLE_GATT -> VisteonBleManager.disconnect(manual = true)
         }
     }
 
-    // ---- Debug Loopback Tests (Never mark physical state READY/CONNECTED) ----
-    fun runClassicLoopbackCommand(commandName: String = BleCommandName.PING) {
+    // ---- Debug Loopback Tests (Never fake physical READY/CONNECTED) ----
+    fun runLoopbackCommand(
+        commandName: String,
+        args: Map<String, String> = emptyMap()
+    ) {
         if (!BuildConfig.DEBUG) return
-
-        val state = VisteonNavigationBridge.navigationState.value
-        val msgId = nextId()
-        val report = RfcommProtocolVerificationRunner.runSelfTest(state, msgId)
-        val navBytes = BleProtocolCodec.encodeNavStateEnvelope(
-            msgId, state, VisteonClassicConstants.MAX_FRAME_PAYLOAD_BYTES
-        )
+        val transport = _uiState.value.selectedTransport
+        val maxBytes = if (transport == VisteonTransportType.BLE_GATT) {
+            VisteonBleConstants.MAX_MESSAGE_BYTES
+        } else {
+            VisteonClassicConstants.MAX_FRAME_PAYLOAD_BYTES
+        }
 
         val reqId = nextId()
-        val cmdBytes = BleProtocolCodec.encodeCommandEnvelope(
-            reqId, commandName, maxMessageBytes = VisteonClassicConstants.MAX_FRAME_PAYLOAD_BYTES
-        )
-        val cmdFrame = RfcommFrameCodec.encodeFrame(cmdBytes)
-        val decoder = RfcommFrameDecoder()
-        val decodedCmd = decoder.feed(cmdFrame).frames.firstOrNull()
+        val cmdBytes = BleProtocolCodec.encodeCommandEnvelope(reqId, commandName, args, maxBytes)
+
+        val decodedCmd: ByteArray? = if (transport == VisteonTransportType.BLUETOOTH_CLASSIC_RFCOMM) {
+            val frame = RfcommFrameCodec.encodeFrame(cmdBytes)
+            RfcommFrameDecoder().feed(frame).frames.firstOrNull()
+        } else {
+            val attSize = BlePacketFramer.computeAttPayloadSize(VisteonBleConstants.DEFAULT_MTU)
+            val pkts = BlePacketFramer.fragment(reqId, cmdBytes, attSize)
+            val reasm = BlePacketReassembler()
+            var assembled: ByteArray? = null
+            pkts.forEach { pkt ->
+                val r = reasm.onPacketReceived(pkt)
+                if (r is BlePacketReassembler.ReassemblyResult.Complete) assembled = r.payload
+            }
+            assembled
+        }
 
         val result = decodedCmd?.let {
             commandDispatcher.dispatch(it, isAuthorizedSource = true)
-        } ?: BleCommandResultPayload(
-            requestId = reqId,
-            command = commandName,
-            ok = false,
-            code = BleStatusCode.MALFORMED_REQUEST,
-            message = "RFCOMM loopback decode error"
-        )
+        } ?: BleCommandResultPayload(reqId, commandName, false, BleStatusCode.MALFORMED_REQUEST, "Loopback decode error")
 
-        val resId = nextId()
-        val resBytes = BleProtocolCodec.encodeCommandResultEnvelope(
-            resId, result, VisteonClassicConstants.MAX_FRAME_PAYLOAD_BYTES
-        )
-        val resFrame = RfcommFrameCodec.encodeFrame(resBytes)
+        val resBytes = BleProtocolCodec.encodeCommandResultEnvelope(nextId(), result, maxBytes)
+        val tag = if (transport == VisteonTransportType.BLUETOOTH_CLASSIC_RFCOMM) "RFCOMM-LOOP" else "BLE-LOOP"
+        onCommandLog(tag, "IN $commandName#$reqId -> OUT ${result.code}: ${result.message}")
+        appendDiagnosticLog(tag, "cmd=$commandName#$reqId -> ${result.code} (${resBytes.size} B ack)")
 
-        val latestJson = BleProtocolCodec.encodeNavStateEnvelope(
-            msgId, VisteonNavigationBridge.navigationState.value, VisteonClassicConstants.MAX_FRAME_PAYLOAD_BYTES
-        )
+        if (commandName.startsWith("MEDIA_")) {
+            updateLocalMediaPreview(VisteonMediaManager.mediaState.value)
+            _uiState.value = _uiState.value.copy(
+                mediaLoopbackSummary = "[$tag SIMULATED] $commandName#$reqId -> ${result.code}: ${result.message}"
+            )
+        }
+    }
+
+    fun runClassicLoopbackCommand(commandName: String = BleCommandName.PING) {
+        if (!BuildConfig.DEBUG) return
+        val state = VisteonNavigationBridge.navigationState.value
+        val msgId = nextId()
+        val report = RfcommProtocolVerificationRunner.runSelfTest(state, msgId)
+        val navBytes = BleProtocolCodec.encodeNavStateEnvelope(msgId, state, VisteonClassicConstants.MAX_FRAME_PAYLOAD_BYTES)
+
+        val reqId = nextId()
+        val cmdBytes = BleProtocolCodec.encodeCommandEnvelope(reqId, commandName, maxMessageBytes = VisteonClassicConstants.MAX_FRAME_PAYLOAD_BYTES)
+        val decodedCmd = RfcommFrameDecoder().feed(RfcommFrameCodec.encodeFrame(cmdBytes)).frames.firstOrNull()
+        val result = decodedCmd?.let { commandDispatcher.dispatch(it, isAuthorizedSource = true) }
+            ?: BleCommandResultPayload(reqId, commandName, false, BleStatusCode.MALFORMED_REQUEST, "RFCOMM loopback decode error")
+        val resFrame = RfcommFrameCodec.encodeFrame(BleProtocolCodec.encodeCommandResultEnvelope(nextId(), result, VisteonClassicConstants.MAX_FRAME_PAYLOAD_BYTES))
 
         val summary = "[RFCOMM SIMULATED LOOPBACK] cmd=$commandName#$reqId -> ${result.code} (${result.message}) | ack=${resFrame.size}B"
         BluetoothClassicManager.updateLoopbackUi(summary, report)
-
         _uiState.value = _uiState.value.copy(
-            latestOutgoingTelemetryJson = latestJson.decodeToString(),
-            latestOutgoingPayloadBytes = latestJson.size
+            latestOutgoingTelemetryJson = navBytes.decodeToString(),
+            latestOutgoingPayloadBytes = navBytes.size
         )
         onCommandLog("RFCOMM-LOOP", "IN $commandName#$reqId -> OUT ${result.code}: ${result.message}")
         appendDiagnosticLog("RFCOMM-LOOP", summary)
@@ -302,9 +410,7 @@ object VisteonCommCoordinator : VisteonTransportCallbacks {
         val state = VisteonNavigationBridge.navigationState.value
         val msgId = nextId()
         val report = RfcommProtocolVerificationRunner.runSelfTest(state, msgId)
-        val navBytes = BleProtocolCodec.encodeNavStateEnvelope(
-            msgId, state, VisteonClassicConstants.MAX_FRAME_PAYLOAD_BYTES
-        )
+        val navBytes = BleProtocolCodec.encodeNavStateEnvelope(msgId, state, VisteonClassicConstants.MAX_FRAME_PAYLOAD_BYTES)
         val summary = "[RFCOMM SIMULATED TEST] verdict=${if (report.overallPassed) "PASS" else "FAIL"} (${report.payloadBytes}B json -> ${report.framedBytes}B frame)"
         BluetoothClassicManager.updateLoopbackUi(summary, report)
         _uiState.value = _uiState.value.copy(
@@ -368,6 +474,82 @@ object VisteonCommCoordinator : VisteonTransportCallbacks {
         return report
     }
 
+    /**
+     * Debug-only loopback verification exercising media_state JSON encoding/decoding AND
+     * chunked artwork transfer + SHA-256 reassembly for the selected transport (RFCOMM or BLE MTU=23).
+     */
+    fun runMediaAndArtworkLoopbackVerification(): Boolean {
+        if (!BuildConfig.DEBUG) return false
+        val transport = _uiState.value.selectedTransport
+        val isBle = transport == VisteonTransportType.BLE_GATT
+        val maxBytes = if (isBle) VisteonBleConstants.MAX_MESSAGE_BYTES else VisteonClassicConstants.MAX_FRAME_PAYLOAD_BYTES
+        val rawChunkBytes = if (isBle) VisteonArtworkProcessor.BLE_RAW_CHUNK_BYTES else VisteonArtworkProcessor.RFCOMM_RAW_CHUNK_BYTES
+
+        val currentMedia = VisteonMediaManager.mediaState.value
+        val mediaJsonBytes = BleProtocolCodec.encodeMediaStateEnvelope(nextId(), currentMedia, maxBytes)
+        val mediaDecodedOk = try {
+            val decoded = BleProtocolCodec.json.decodeFromString<BleMediaEnvelope>(mediaJsonBytes.decodeToString())
+            decoded.payload.playbackState == currentMedia.playbackState.name
+        } catch (_: Exception) {
+            false
+        }
+
+        // Test artwork protocol either with current cached artwork OR synthetic 1.8 KB sample bytes if none
+        val prepared = currentMedia.artworkId?.let { VisteonMediaManager.getPreparedArtwork(it) }
+        val sampleBytes = prepared?.bytes ?: ByteArray(1800) { ((it * 31) and 0xFF).toByte() }
+        val artId = prepared?.artworkId ?: VisteonArtworkProcessor.sha256Hex(sampleBytes).take(16)
+        val shaFull = prepared?.sha256Full ?: VisteonArtworkProcessor.sha256Hex(sampleBytes)
+        val chunks = VisteonArtworkProcessor.chunkArtworkBytes(sampleBytes, rawChunkBytes)
+
+        val reasm = ArtworkTransferReassembler()
+        var artOk = reasm.onMeta(artId, sampleBytes.size, chunks.size, shaFull)
+
+        val framesToVerify = buildList {
+            add(BleProtocolCodec.encodeArtworkMetaEnvelope(nextId(), BleArtworkMetaPayload(artId, "image/jpeg", sampleBytes.size, prepared?.width ?: 64, prepared?.height ?: 64, chunks.size, rawChunkBytes, shaFull), maxBytes))
+            chunks.forEachIndexed { idx, b64 ->
+                add(BleProtocolCodec.encodeArtworkChunkEnvelope(nextId(), BleArtworkChunkPayload(artId, idx, chunks.size, b64), maxBytes))
+            }
+            add(BleProtocolCodec.encodeArtworkEndEnvelope(nextId(), BleArtworkEndPayload(artId, "COMPLETE", chunks.size), maxBytes))
+        }
+
+        var transportFramesOk = true
+        framesToVerify.forEach { jsonFrame ->
+            val roundTrip = if (isBle) {
+                val att = BlePacketFramer.computeAttPayloadSize(VisteonBleConstants.DEFAULT_MTU)
+                val pkts = BlePacketFramer.fragment(nextId(), jsonFrame, att)
+                val r = BlePacketReassembler()
+                var out: ByteArray? = null
+                pkts.forEach { p ->
+                    val res = r.onPacketReceived(p)
+                    if (res is BlePacketReassembler.ReassemblyResult.Complete) out = res.payload
+                }
+                out?.contentEquals(jsonFrame) == true
+            } else {
+                val rfFrame = RfcommFrameCodec.encodeFrame(jsonFrame)
+                val res = RfcommFrameDecoder().feed(rfFrame)
+                res.frames.size == 1 && res.frames[0].contentEquals(jsonFrame)
+            }
+            if (!roundTrip) transportFramesOk = false
+        }
+
+        chunks.forEachIndexed { idx, b64 ->
+            if (!reasm.onChunk(artId, idx, chunks.size, b64)) artOk = false
+        }
+        val finalArt = reasm.onEnd(artId, "COMPLETE")
+        artOk = artOk && finalArt.isSuccess && finalArt.getOrNull()?.contentEquals(sampleBytes) == true
+
+        val overall = mediaDecodedOk && transportFramesOk && artOk
+        val tag = if (isBle) "BLE-MTU23" else "RFCOMM"
+        val sourceDesc = if (prepared != null) "real artwork ${sampleBytes.size}B" else "synthetic ${sampleBytes.size}B"
+        val summary = "[$tag SIMULATED MEDIA+ARTWORK] verdict=${if (overall) "PASS" else "FAIL"} | media=${mediaJsonBytes.size}B | $sourceDesc (${chunks.size} chunks, sha256=${artOk})"
+        _uiState.value = _uiState.value.copy(
+            latestOutgoingMediaJson = mediaJsonBytes.decodeToString(),
+            mediaLoopbackSummary = summary
+        )
+        appendDiagnosticLog("MEDIA-LOOP", summary)
+        return overall
+    }
+
     // ---- Transport Callbacks ----
     override fun onTransportReady(transport: VisteonTransportType, deviceName: String) {
         if (transport != _uiState.value.selectedTransport) {
@@ -377,16 +559,30 @@ object VisteonCommCoordinator : VisteonTransportCallbacks {
         commandDispatcher.resetSession()
         lastSentSignature = null
         lastSentTransitionKey = null
-        appendDiagnosticLog(transport.name, "Session READY: $deviceName (pushing initial snapshot)")
+        lastSentMediaSignature = null
+        lastTransferredArtworkId = null
+        cancelActiveArtworkTransfer(sendCancelFrame = false)
+
+        appendDiagnosticLog(transport.name, "Session READY: $deviceName (pushing initial nav & media snapshots)")
         val instance = activePhysicalTransport() ?: return
         pushTelemetryToTransport(instance, VisteonNavigationBridge.navigationState.value, forceSend = true)
+        val currentMedia = VisteonMediaManager.mediaState.value
+        pushMediaToTransport(instance, currentMedia, forceSend = true)
+        currentMedia.artworkId?.let { artId ->
+            VisteonMediaManager.getPreparedArtwork(artId)?.let { prepared ->
+                startArtworkTransfer(instance, prepared)
+            }
+        }
     }
 
     override fun onTransportDisconnected(transport: VisteonTransportType, reason: String) {
         if (transport == _uiState.value.selectedTransport) {
+            cancelActiveArtworkTransfer(sendCancelFrame = false)
             commandDispatcher.resetSession()
             lastSentSignature = null
             lastSentTransitionKey = null
+            lastSentMediaSignature = null
+            lastTransferredArtworkId = null
         }
     }
 
@@ -446,6 +642,256 @@ object VisteonCommCoordinator : VisteonTransportCallbacks {
         navSubJob = scope.launch {
             VisteonNavigationBridge.navigationState.collect { state ->
                 handleNavigationStateUpdate(state)
+            }
+        }
+    }
+
+    private fun observeMediaTelemetry() {
+        mediaSubJob?.cancel()
+        mediaSubJob = scope.launch {
+            VisteonMediaManager.mediaState.collect { state ->
+                _uiState.value = _uiState.value.copy(mediaState = state)
+                handleMediaStateUpdate(state)
+            }
+        }
+    }
+
+    private fun handleMediaStateUpdate(state: VisteonMediaState) {
+        if (_uiState.value.liveTelemetryInspectionEnabled) {
+            updateLocalMediaPreview(state)
+        }
+
+        // Cancel in-flight artwork if track cleared or artwork changed to a different ID
+        val activeArtId = activeArtworkTransferId
+        if (activeArtId != null && state.artworkId != activeArtId) {
+            cancelActiveArtworkTransfer(sendCancelFrame = activePhysicalTransport()?.isReady == true)
+        }
+
+        val transport = activePhysicalTransport() ?: return
+        if (!transport.isReady) {
+            if (!state.artworkAvailable) {
+                _uiState.value = _uiState.value.copy(
+                    artworkTransferProgress = ArtworkTransferProgress(
+                        state = ArtworkTransferState.UNAVAILABLE,
+                        message = "No artwork"
+                    )
+                )
+            } else {
+                _uiState.value = _uiState.value.copy(
+                    artworkTransferProgress = ArtworkTransferProgress(
+                        state = ArtworkTransferState.IDLE,
+                        artworkId = state.artworkId,
+                        totalBytes = state.artworkSizeBytes ?: 0,
+                        message = "Prepared (${state.artworkSizeBytes ?: 0} B); awaiting connection"
+                    )
+                )
+            }
+            return
+        }
+
+        val signature = BleProtocolCodec.mediaChangeSignature(state)
+        val now = System.currentTimeMillis()
+        val elapsed = now - lastMediaSentTimeMs
+
+        if (signature != lastSentMediaSignature) {
+            if (elapsed >= VisteonClassicConstants.TELEMETRY_MIN_INTERVAL_MS) {
+                mediaCoalesceJob?.cancel()
+                pendingMediaState = null
+                pushMediaToTransport(transport, state, forceSend = false)
+            } else {
+                pendingMediaState = state
+                if (mediaCoalesceJob?.isActive != true) {
+                    mediaCoalesceJob = scope.launch {
+                        delay(VisteonClassicConstants.TELEMETRY_MIN_INTERVAL_MS - elapsed)
+                        val latest = pendingMediaState ?: return@launch
+                        pendingMediaState = null
+                        val currentTransport = activePhysicalTransport()
+                        if (currentTransport != null && currentTransport.isReady) {
+                            pushMediaToTransport(currentTransport, latest, forceSend = false)
+                        }
+                    }
+                }
+            }
+        }
+
+        val newArtId = state.artworkId
+        if (state.artworkAvailable && newArtId != null && newArtId != lastTransferredArtworkId && newArtId != activeArtworkTransferId) {
+            VisteonMediaManager.getPreparedArtwork(newArtId)?.let { prepared ->
+                startArtworkTransfer(transport, prepared)
+            }
+        } else if (!state.artworkAvailable) {
+            _uiState.value = _uiState.value.copy(
+                artworkTransferProgress = ArtworkTransferProgress(ArtworkTransferState.UNAVAILABLE, message = "No artwork")
+            )
+        }
+    }
+
+    private fun startArtworkTransfer(transport: VisteonDashboardTransport, artwork: PreparedArtwork) {
+        cancelActiveArtworkTransfer(sendCancelFrame = transport.isReady && activeArtworkTransferId != null)
+        activeArtworkTransferId = artwork.artworkId
+
+        val maxJsonBytes = if (transport.transportType == VisteonTransportType.BLE_GATT) {
+            VisteonBleConstants.MAX_MESSAGE_BYTES
+        } else {
+            VisteonClassicConstants.MAX_FRAME_PAYLOAD_BYTES
+        }
+        val rawChunkBytes = transport.maxArtworkRawChunkBytes()
+        val chunks = VisteonArtworkProcessor.chunkArtworkBytes(artwork.bytes, rawChunkBytes)
+
+        artworkTransferJob = scope.launch {
+            var chunksSent = 0
+            var completedOk = false
+            try {
+                _uiState.value = _uiState.value.copy(
+                    artworkTransferProgress = ArtworkTransferProgress(
+                        state = ArtworkTransferState.IN_PROGRESS,
+                        artworkId = artwork.artworkId,
+                        totalBytes = artwork.bytes.size,
+                        chunksSent = 0,
+                        totalChunks = chunks.size,
+                        message = "Sending ${artwork.bytes.size} B (${chunks.size} chunks)..."
+                    )
+                )
+
+                val metaJson = BleProtocolCodec.encodeArtworkMetaEnvelope(
+                    nextId(),
+                    BleArtworkMetaPayload(
+                        artworkId = artwork.artworkId,
+                        mimeType = artwork.mimeType,
+                        totalBytes = artwork.bytes.size,
+                        width = artwork.width,
+                        height = artwork.height,
+                        totalChunks = chunks.size,
+                        maxChunkBytes = rawChunkBytes,
+                        sha256Full = artwork.sha256Full
+                    ),
+                    maxJsonBytes
+                )
+                if (!sendArtworkFrameSuspending(transport, nextId(), metaJson)) {
+                    throw IllegalStateException("Artwork meta send failed")
+                }
+
+                for (seq in chunks.indices) {
+                    if (!isActive || !transport.isReady || activeArtworkTransferId != artwork.artworkId) {
+                        throw kotlinx.coroutines.CancellationException("Artwork superseded or disconnected")
+                    }
+                    val chunkJson = BleProtocolCodec.encodeArtworkChunkEnvelope(
+                        nextId(),
+                        BleArtworkChunkPayload(
+                            artworkId = artwork.artworkId,
+                            sequence = seq,
+                            totalChunks = chunks.size,
+                            dataBase64 = chunks[seq]
+                        ),
+                        maxJsonBytes
+                    )
+                    if (!sendArtworkFrameSuspending(transport, nextId(), chunkJson)) {
+                        throw IllegalStateException("Artwork chunk $seq/${chunks.size} failed")
+                    }
+                    chunksSent++
+                    _uiState.value = _uiState.value.copy(
+                        artworkTransferProgress = ArtworkTransferProgress(
+                            state = ArtworkTransferState.IN_PROGRESS,
+                            artworkId = artwork.artworkId,
+                            totalBytes = artwork.bytes.size,
+                            chunksSent = chunksSent,
+                            totalChunks = chunks.size,
+                            message = "Chunk $chunksSent/${chunks.size}"
+                        )
+                    )
+                }
+
+                val endJson = BleProtocolCodec.encodeArtworkEndEnvelope(
+                    nextId(),
+                    BleArtworkEndPayload(artwork.artworkId, "COMPLETE", chunksSent),
+                    maxJsonBytes
+                )
+                completedOk = sendArtworkFrameSuspending(transport, nextId(), endJson)
+                if (completedOk) {
+                    lastTransferredArtworkId = artwork.artworkId
+                    _uiState.value = _uiState.value.copy(
+                        artworkTransferProgress = ArtworkTransferProgress(
+                            state = ArtworkTransferState.COMPLETE,
+                            artworkId = artwork.artworkId,
+                            totalBytes = artwork.bytes.size,
+                            chunksSent = chunksSent,
+                            totalChunks = chunks.size,
+                            message = "Complete (${artwork.bytes.size} B)"
+                        )
+                    )
+                }
+            } catch (_: kotlinx.coroutines.CancellationException) {
+                if (transport.isReady) {
+                    val cancelJson = BleProtocolCodec.encodeArtworkEndEnvelope(
+                        nextId(),
+                        BleArtworkEndPayload(artwork.artworkId, "CANCELED", chunksSent),
+                        maxJsonBytes
+                    )
+                    transport.sendArtworkFrame(nextId(), cancelJson) {}
+                }
+                _uiState.value = _uiState.value.copy(
+                    artworkTransferProgress = ArtworkTransferProgress(
+                        state = ArtworkTransferState.CANCELED,
+                        artworkId = artwork.artworkId,
+                        totalBytes = artwork.bytes.size,
+                        chunksSent = chunksSent,
+                        totalChunks = chunks.size,
+                        message = "Canceled ($chunksSent/${chunks.size})"
+                    )
+                )
+            } catch (e: Exception) {
+                _uiState.value = _uiState.value.copy(
+                    artworkTransferProgress = ArtworkTransferProgress(
+                        state = ArtworkTransferState.ERROR,
+                        artworkId = artwork.artworkId,
+                        totalBytes = artwork.bytes.size,
+                        chunksSent = chunksSent,
+                        totalChunks = chunks.size,
+                        message = "Error: ${e.message}"
+                    )
+                )
+            } finally {
+                if (activeArtworkTransferId == artwork.artworkId) {
+                    activeArtworkTransferId = null
+                }
+            }
+        }
+    }
+
+    private suspend fun sendArtworkFrameSuspending(
+        transport: VisteonDashboardTransport,
+        messageId: Int,
+        jsonBytes: ByteArray
+    ): Boolean = suspendCancellableCoroutine { cont ->
+        val resumed = AtomicBoolean(false)
+        val started = transport.sendArtworkFrame(messageId, jsonBytes) { ok ->
+            if (resumed.compareAndSet(false, true) && cont.isActive) {
+                cont.resume(ok)
+            }
+        }
+        if (!started && resumed.compareAndSet(false, true) && cont.isActive) {
+            cont.resume(false)
+        }
+    }
+
+    private fun cancelActiveArtworkTransfer(sendCancelFrame: Boolean) {
+        val oldId = activeArtworkTransferId
+        activeArtworkTransferId = null
+        artworkTransferJob?.cancel()
+        artworkTransferJob = null
+        if (sendCancelFrame && oldId != null) {
+            activePhysicalTransport()?.takeIf { it.isReady }?.let { t ->
+                val maxBytes = if (t.transportType == VisteonTransportType.BLE_GATT) {
+                    VisteonBleConstants.MAX_MESSAGE_BYTES
+                } else {
+                    VisteonClassicConstants.MAX_FRAME_PAYLOAD_BYTES
+                }
+                val cancelJson = BleProtocolCodec.encodeArtworkEndEnvelope(
+                    nextId(),
+                    BleArtworkEndPayload(oldId, "CANCELED", 0),
+                    maxBytes
+                )
+                t.sendArtworkFrame(nextId(), cancelJson) {}
             }
         }
     }
@@ -527,6 +973,37 @@ object VisteonCommCoordinator : VisteonTransportCallbacks {
         }
     }
 
+    private fun pushMediaToTransport(
+        transport: VisteonDashboardTransport,
+        state: VisteonMediaState,
+        forceSend: Boolean
+    ) {
+        val sig = BleProtocolCodec.mediaChangeSignature(state)
+        if (!forceSend && sig == lastSentMediaSignature) return
+
+        val msgId = nextId()
+        val maxBytes = if (transport.transportType == VisteonTransportType.BLE_GATT) {
+            VisteonBleConstants.MAX_MESSAGE_BYTES
+        } else {
+            VisteonClassicConstants.MAX_FRAME_PAYLOAD_BYTES
+        }
+        val payload = try {
+            BleProtocolCodec.encodeMediaStateEnvelope(msgId, state, maxBytes)
+        } catch (e: Exception) {
+            appendDiagnosticLog("MEDIA", "Encode error: ${e.message}")
+            return
+        }
+
+        val sent = transport.sendMediaStateFrame(msgId, payload)
+        if (sent) {
+            lastSentMediaSignature = sig
+            lastMediaSentTimeMs = System.currentTimeMillis()
+            _uiState.value = _uiState.value.copy(
+                latestOutgoingMediaJson = payload.decodeToString()
+            )
+        }
+    }
+
     private fun updateLocalTelemetryPreview(state: VisteonNavigationState) {
         val previewId = nextMessageId.get()
         val maxBytes = if (_uiState.value.selectedTransport == VisteonTransportType.BLE_GATT) {
@@ -546,6 +1023,23 @@ object VisteonCommCoordinator : VisteonTransportCallbacks {
             )
         } catch (e: Exception) {
             appendDiagnosticLog("PREVIEW", "Telemetry preview error: ${e.message}")
+        }
+    }
+
+    private fun updateLocalMediaPreview(state: VisteonMediaState) {
+        val previewId = nextMessageId.get()
+        val maxBytes = if (_uiState.value.selectedTransport == VisteonTransportType.BLE_GATT) {
+            VisteonBleConstants.MAX_MESSAGE_BYTES
+        } else {
+            VisteonClassicConstants.MAX_FRAME_PAYLOAD_BYTES
+        }
+        try {
+            val jsonBytes = BleProtocolCodec.encodeMediaStateEnvelope(previewId, state, maxBytes)
+            _uiState.value = _uiState.value.copy(
+                latestOutgoingMediaJson = jsonBytes.decodeToString()
+            )
+        } catch (e: Exception) {
+            appendDiagnosticLog("MEDIA-PREVIEW", "Media preview error: ${e.message}")
         }
     }
 

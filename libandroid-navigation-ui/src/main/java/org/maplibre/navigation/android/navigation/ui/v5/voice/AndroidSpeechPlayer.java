@@ -1,7 +1,9 @@
 package org.maplibre.navigation.android.navigation.ui.v5.voice;
 
 import android.content.Context;
+import android.media.AudioAttributes;
 import android.os.Build;
+import android.os.Bundle;
 import android.speech.tts.TextToSpeech;
 import android.text.TextUtils;
 
@@ -44,6 +46,14 @@ class AndroidSpeechPlayer implements SpeechPlayer {
           return;
         }
         setSpeechListener(speechListener);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+          textToSpeech.setAudioAttributes(
+            new AudioAttributes.Builder()
+              .setUsage(AudioAttributes.USAGE_ASSISTANCE_NAVIGATION_GUIDANCE)
+              .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+              .build()
+          );
+        }
         initializeWithLanguage(new Locale(language));
       }
     });
@@ -65,9 +75,21 @@ class AndroidSpeechPlayer implements SpeechPlayer {
 
     fireInstructionListenerIfApi14();
 
-    HashMap<String, String> params = new HashMap<>(1);
-    params.put(TextToSpeech.Engine.KEY_PARAM_UTTERANCE_ID, DEFAULT_UTTERANCE_ID);
-    textToSpeech.speak(speechAnnouncement.announcement(), TextToSpeech.QUEUE_ADD, params);
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+      Bundle params = new Bundle();
+      params.putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, 1.0f);
+      textToSpeech.speak(
+        speechAnnouncement.announcement(),
+        TextToSpeech.QUEUE_ADD,
+        params,
+        DEFAULT_UTTERANCE_ID
+      );
+    } else {
+      HashMap<String, String> params = new HashMap<>(2);
+      params.put(TextToSpeech.Engine.KEY_PARAM_UTTERANCE_ID, DEFAULT_UTTERANCE_ID);
+      params.put(TextToSpeech.Engine.KEY_PARAM_VOLUME, "1.0");
+      textToSpeech.speak(speechAnnouncement.announcement(), TextToSpeech.QUEUE_ADD, params);
+    }
   }
 
   /**

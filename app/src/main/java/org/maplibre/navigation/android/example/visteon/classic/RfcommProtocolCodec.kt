@@ -138,14 +138,17 @@ class RfcommWriteQueue(
     private val maxQueueSize: Int = VisteonClassicConstants.MAX_WRITE_QUEUE_SIZE
 ) {
     enum class Priority {
-        CONTROL,
-        TELEMETRY
+        CONTROL,    // Highest: command acknowledgements
+        TELEMETRY,  // High: navigation state updates (coalesces older queued TELEMETRY)
+        MEDIA,      // Medium: media state updates (coalesces older queued MEDIA)
+        ARTWORK     // Lowest: chunked album artwork frames
     }
 
     data class FrameWriteItem(
         val id: Int,
         val priority: Priority,
-        val frameBytes: ByteArray
+        val frameBytes: ByteArray,
+        val onComplete: (Boolean) -> Unit = {}
     )
 
     private val queue = ArrayDeque<FrameWriteItem>()
@@ -153,38 +156,45 @@ class RfcommWriteQueue(
     private var droppedStaleTelemetryCount: Long = 0L
 
     @Synchronized
-    fun enqueue(id: Int, priority: Priority, frameBytes: ByteArray): Boolean {
-        if (priority == Priority.TELEMETRY) {
-            // Coalesce pending unstarted queued telemetry frames, never touching inFlightItem
+    fun enqueue(
+        id: Int,
+        priority: Priority,
+        frameBytes: ByteArray,
+        onComplete: (Boolean) -> Unit = {}
+    ): Boolean {
+        if (priority == Priority.TELEMETRY || priority == Priority.MEDIA) {
+            // Coalesce pending unstarted frames of the SAME priority, never touching inFlightItem
             val iterator = queue.iterator()
             while (iterator.hasNext()) {
-                if (iterator.next().priority == Priority.TELEMETRY) {
+                val existing = iterator.next()
+                if (existing.priority == priority) {
                     iterator.remove()
-                    droppedStaleTelemetryCount++
+                    existing.onComplete(false)
+                    if (priority == Priority.TELEMETRY) {
+                        droppedStaleTelemetryCount++
+                    }
                 }
             }
         }
 
         while (queue.size >= maxQueueSize) {
-            val removedTelemetry = removeOldestTelemetryLocked()
-            if (!removedTelemetry) {
+            if (!shedLowestPriorityLocked(priority)) {
                 return false
             }
         }
 
-        val item = FrameWriteItem(id, priority, frameBytes)
-        if (priority == Priority.CONTROL) {
-            val list = queue.toMutableList()
-            var idx = 0
-            while (idx < list.size && list[idx].priority == Priority.CONTROL) {
-                idx++
+        val item = FrameWriteItem(id, priority, frameBytes, onComplete)
+        val list = queue.toMutableList()
+        var insertIdx = list.size
+        if (priority != Priority.ARTWORK) {
+            insertIdx = 0
+            while (insertIdx < list.size && list[insertIdx].priority.ordinal <= priority.ordinal) {
+                insertIdx++
             }
-            list.add(idx, item)
-            queue.clear()
-            queue.addAll(list)
-        } else {
-            queue.addLast(item)
         }
+        list.add(insertIdx, item)
+        queue.clear()
+        queue.addAll(list)
         return true
     }
 
@@ -197,15 +207,20 @@ class RfcommWriteQueue(
     }
 
     @Synchronized
-    fun finishInFlight() {
+    fun finishInFlight(success: Boolean = true) {
+        val finished = inFlightItem
         inFlightItem = null
+        finished?.onComplete?.invoke(success)
     }
 
     @Synchronized
     fun clear(): List<FrameWriteItem> {
         val pending = queue.toList()
         queue.clear()
+        val active = inFlightItem
         inFlightItem = null
+        active?.onComplete?.invoke(false)
+        pending.forEach { it.onComplete(false) }
         return pending
     }
 
@@ -215,13 +230,22 @@ class RfcommWriteQueue(
     @Synchronized
     fun droppedTelemetryCount(): Long = droppedStaleTelemetryCount
 
-    private fun removeOldestTelemetryLocked(): Boolean {
-        val it = queue.iterator()
-        while (it.hasNext()) {
-            if (it.next().priority == Priority.TELEMETRY) {
-                it.remove()
-                droppedStaleTelemetryCount++
-                return true
+    private fun shedLowestPriorityLocked(incomingPriority: Priority): Boolean {
+        // Prefer shedding ARTWORK, then MEDIA, then TELEMETRY
+        val order = listOf(Priority.ARTWORK, Priority.MEDIA, Priority.TELEMETRY)
+        for (p in order) {
+            if (p.ordinal < incomingPriority.ordinal && p != Priority.ARTWORK) continue
+            val it = queue.iterator()
+            while (it.hasNext()) {
+                val candidate = it.next()
+                if (candidate.priority == p) {
+                    it.remove()
+                    candidate.onComplete(false)
+                    if (p == Priority.TELEMETRY) {
+                        droppedStaleTelemetryCount++
+                    }
+                    return true
+                }
             }
         }
         return false

@@ -76,4 +76,62 @@ class BleGattOperationQueueTest {
         assertTrue(queue.enqueue("ctrl", BleGattOperationQueue.Priority.CONTROL, execute = { true }))
         queue.clear()
     }
+
+    @Test
+    fun `atomic telemetry group is never torn mid-transfer and control ACKs preempt unstarted telemetry`() {
+        val queue = BleGattOperationQueue(maxQueueSize = 6, operationTimeoutMs = 5000L)
+        val executed = CopyOnWriteArrayList<String>()
+        val shedOutcomes = CopyOnWriteArrayList<Boolean>()
+
+        // Enqueue 3-fragment telemetry group 100 (frag1 starts immediately)
+        assertTrue(queue.enqueueAtomicGroup(
+            priority = BleGattOperationQueue.Priority.TELEMETRY,
+            groupId = 100,
+            operations = listOf(
+                BleGattOperationQueue.GroupItem("g100-1", { executed.add("g100-1"); true }),
+                BleGattOperationQueue.GroupItem("g100-2", { executed.add("g100-2"); true }),
+                BleGattOperationQueue.GroupItem("g100-3", { executed.add("g100-3"); true })
+            )
+        ))
+
+        // Enqueue unstarted 3-fragment telemetry group 101
+        assertTrue(queue.enqueueAtomicGroup(
+            priority = BleGattOperationQueue.Priority.TELEMETRY,
+            groupId = 101,
+            operations = listOf(
+                BleGattOperationQueue.GroupItem("g101-1", { executed.add("g101-1"); true }, { shedOutcomes.add(it) }),
+                BleGattOperationQueue.GroupItem("g101-2", { executed.add("g101-2"); true }, { shedOutcomes.add(it) }),
+                BleGattOperationQueue.GroupItem("g101-3", { executed.add("g101-3"); true }, { shedOutcomes.add(it) })
+            )
+        ))
+
+        // Enqueue 3-fragment telemetry group 102 (forces shedding of unstarted group 101 atomically, NOT started group 100!)
+        assertTrue(queue.enqueueAtomicGroup(
+            priority = BleGattOperationQueue.Priority.TELEMETRY,
+            groupId = 102,
+            operations = listOf(
+                BleGattOperationQueue.GroupItem("g102-1", { executed.add("g102-1"); true }),
+                BleGattOperationQueue.GroupItem("g102-2", { executed.add("g102-2"); true }),
+                BleGattOperationQueue.GroupItem("g102-3", { executed.add("g102-3"); true })
+            )
+        ))
+
+        // Enqueue CONTROL ACK ahead of unstarted telemetry group 102
+        assertTrue(queue.enqueue("ack", BleGattOperationQueue.Priority.CONTROL, execute = {
+            executed.add("ack")
+            true
+        }))
+
+        // Complete all queued operations
+        while (queue.pendingCount() > 0) {
+            queue.onOperationCompleted(true)
+        }
+
+        // All fragments of started g100 completed first, then ACK ran BEFORE unstarted g102, and g101 was shed whole!
+        assertEquals(
+            listOf("g100-1", "g100-2", "g100-3", "ack", "g102-1", "g102-2", "g102-3"),
+            executed.toList()
+        )
+        assertEquals(listOf(false, false, false), shedOutcomes.toList())
+    }
 }

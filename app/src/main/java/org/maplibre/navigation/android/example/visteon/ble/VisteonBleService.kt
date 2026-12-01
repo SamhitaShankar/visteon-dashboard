@@ -15,11 +15,12 @@ import android.os.Build
 import android.os.IBinder
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
+import org.maplibre.navigation.android.example.visteon.comm.VisteonCommCoordinator
 import timber.log.Timber
 
 /**
- * Foreground service maintaining reliable BLE GATT communication and navigation telemetry
- * delivery when navigation runs in the background or with the screen dimmed.
+ * Foreground service maintaining reliable Bluetooth (Classic RFCOMM or BLE GATT)
+ * telemetry delivery when navigation runs in the background or with the screen dimmed.
  */
 class VisteonBleService : Service() {
 
@@ -27,7 +28,7 @@ class VisteonBleService : Service() {
         override fun onReceive(context: Context?, intent: Intent?) {
             if (intent?.action == BluetoothAdapter.ACTION_STATE_CHANGED) {
                 val state = intent.getIntExtra(BluetoothAdapter.EXTRA_STATE, BluetoothAdapter.ERROR)
-                VisteonBleManager.onBluetoothAdapterStateChanged(state)
+                VisteonCommCoordinator.onBluetoothAdapterStateChanged(state)
             }
         }
     }
@@ -74,8 +75,8 @@ class VisteonBleService : Service() {
             return START_NOT_STICKY
         }
 
-        val deviceLabel = intent?.getStringExtra(EXTRA_DEVICE_LABEL) ?: "ESP32 Cluster"
-        val notification = buildNotification("BLE link active: $deviceLabel")
+        val deviceLabel = intent?.getStringExtra(EXTRA_DEVICE_LABEL) ?: "Visteon Dashboard"
+        val notification = buildNotification("Dashboard link active: $deviceLabel")
 
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -133,7 +134,7 @@ class VisteonBleService : Service() {
 
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.stat_sys_data_bluetooth)
-            .setContentTitle("Visteon Cluster BLE")
+            .setContentTitle("Visteon Dashboard Link")
             .setContentText(contentText)
             .setOngoing(true)
             .setContentIntent(pendingIntent)

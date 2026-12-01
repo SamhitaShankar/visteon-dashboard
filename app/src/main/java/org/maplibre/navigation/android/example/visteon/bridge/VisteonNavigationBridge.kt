@@ -10,6 +10,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import org.maplibre.navigation.android.example.BuildConfig
+import org.maplibre.navigation.android.example.visteon.model.VisteonLaneGuidance
 import org.maplibre.navigation.android.example.visteon.model.VisteonNavigationState
 import org.maplibre.navigation.android.example.visteon.ui.VisteonDiagnosticsOverlay
 import org.maplibre.navigation.android.example.visteon.route.ValhallaRoutingService
@@ -23,6 +24,7 @@ import org.maplibre.navigation.core.location.Location
 import org.maplibre.navigation.core.milestone.BannerInstructionMilestone
 import org.maplibre.navigation.core.milestone.Milestone
 import org.maplibre.navigation.core.milestone.MilestoneEventListener
+import org.maplibre.navigation.core.models.BannerComponents
 import org.maplibre.navigation.core.models.BannerInstructions
 import org.maplibre.navigation.core.models.DirectionsRoute
 import org.maplibre.navigation.core.models.UnitType
@@ -69,9 +71,12 @@ object VisteonNavigationBridge : ProgressChangeListener, MilestoneEventListener,
     private var currentDestinationLat: Double? = null
     private var currentDestinationLon: Double? = null
 
-    // Valhalla Rerouting
+    // Valhalla Rerouting & Session Flags
     private var routingService: ValhallaRoutingService? = null
+    @Volatile
     private var isReroutingInFlight: Boolean = false
+    @Volatile
+    private var hasArrivedFlag: Boolean = false
     private var lastRerouteTimeMs: Long = 0L
     private var lastKnownLocation: Location? = null
 
@@ -93,6 +98,7 @@ object VisteonNavigationBridge : ProgressChangeListener, MilestoneEventListener,
         this.currentDestinationLat = destinationLat
         this.currentDestinationLon = destinationLon
         this.isReroutingInFlight = false
+        this.hasArrivedFlag = false
         this.lastRerouteTimeMs = 0L
 
         if (valhallaUrl != null) {
@@ -126,6 +132,7 @@ object VisteonNavigationBridge : ProgressChangeListener, MilestoneEventListener,
         routingService?.cancelActiveRequest()
         routingService = null
         isReroutingInFlight = false
+        hasArrivedFlag = false
         activeNavigationViewRef?.clear()
         activeNavigationViewRef = null
         lastBannerInstructions = null
@@ -184,6 +191,10 @@ object VisteonNavigationBridge : ProgressChangeListener, MilestoneEventListener,
             applied && (view.isVoiceMuted() == muted)
         }
         return if (verifiedMuted) {
+            _navigationState.value = _navigationState.value.copy(
+                isVoiceMuted = muted,
+                timestampMs = System.currentTimeMillis()
+            )
             NavCommandExecutionResult(
                 success = true,
                 code = "OK",
@@ -281,6 +292,11 @@ object VisteonNavigationBridge : ProgressChangeListener, MilestoneEventListener,
 
     override fun onArrival() {
         Timber.d("VisteonNavigationBridge onArrival")
+        hasArrivedFlag = true
+        _navigationState.value = _navigationState.value.copy(
+            hasArrived = true,
+            timestampMs = System.currentTimeMillis()
+        )
     }
 
     fun triggerSimulatedOffRoute() {
@@ -324,6 +340,10 @@ object VisteonNavigationBridge : ProgressChangeListener, MilestoneEventListener,
 
         isReroutingInFlight = true
         lastRerouteTimeMs = now
+        _navigationState.value = _navigationState.value.copy(
+            isRerouting = true,
+            timestampMs = now
+        )
 
         val origin = Position(longitude = originLon, latitude = originLat)
         val destination = Position(longitude = destLon, latitude = destLat)
@@ -335,6 +355,12 @@ object VisteonNavigationBridge : ProgressChangeListener, MilestoneEventListener,
             destination = destination,
             onSuccess = { newRoute ->
                 isReroutingInFlight = false
+                hasArrivedFlag = false
+                _navigationState.value = _navigationState.value.copy(
+                    isRerouting = false,
+                    hasArrived = false,
+                    timestampMs = System.currentTimeMillis()
+                )
                 Timber.i("Valhalla reroute succeeded. Updating active navigation route.")
                 navView.post {
                     navView.updateRoute(newRoute)
@@ -342,6 +368,10 @@ object VisteonNavigationBridge : ProgressChangeListener, MilestoneEventListener,
             },
             onError = { error ->
                 isReroutingInFlight = false
+                _navigationState.value = _navigationState.value.copy(
+                    isRerouting = false,
+                    timestampMs = System.currentTimeMillis()
+                )
                 Timber.e(error, "Valhalla reroute failed. Preserving existing route.")
             }
         )
@@ -359,8 +389,10 @@ object VisteonNavigationBridge : ProgressChangeListener, MilestoneEventListener,
             }
         }
         if (routeUtils.isArrivalEvent(routeProgress, milestone)) {
+            hasArrivedFlag = true
             val currentState = _navigationState.value
             _navigationState.value = currentState.copy(
+                hasArrived = true,
                 instructionText = "You have arrived",
                 stepDistanceRemainingMeters = 0.0,
                 formattedStepDistance = "0 m",
@@ -419,6 +451,38 @@ object VisteonNavigationBridge : ProgressChangeListener, MilestoneEventListener,
 
         val speedKmh = location.speedMetersPerSeconds?.let { it * 3.6f }
 
+        val roundaboutExit = primaryBanner?.components
+            ?.firstOrNull { it.type == BannerComponents.Type.EXIT_NUMBER }
+            ?.text?.toIntOrNull()
+            ?: maneuver.exit
+
+        val bannerLanes = activeBanner?.sub?.components
+            ?.filter { it.type == BannerComponents.Type.LANE }
+            ?.mapNotNull { comp ->
+                val dirs = comp.directions ?: return@mapNotNull null
+                VisteonLaneGuidance(
+                    indications = dirs,
+                    active = comp.active
+                )
+            }
+            ?.takeIf { it.isNotEmpty() }
+
+        val intersectionLanes = (legProgress.upcomingIntersection?.lanes
+            ?: legProgress.currentIntersection?.lanes
+            ?: currentStep.intersections?.firstOrNull()?.lanes)
+            ?.map { lane ->
+                VisteonLaneGuidance(
+                    indications = lane.indications ?: emptyList(),
+                    valid = lane.valid,
+                    active = lane.active,
+                    validIndication = lane.validIndication
+                )
+            }
+            ?.takeIf { it.isNotEmpty() }
+
+        val resolvedLanes = bannerLanes ?: intersectionLanes
+        val mutedNow = runCatching { activeNavigationViewRef?.get()?.isVoiceMuted() }.getOrNull()
+
         _navigationState.value = VisteonNavigationState(
             isNavigating = true,
             isSimulated = isSimulating,
@@ -428,6 +492,11 @@ object VisteonNavigationBridge : ProgressChangeListener, MilestoneEventListener,
             maneuverModifierRaw = maneuverModifierRaw,
             instructionText = instructionText,
             upcomingStreetName = upcomingStreetName,
+            roundaboutExitNumber = roundaboutExit,
+            laneGuidance = resolvedLanes,
+            isRerouting = isReroutingInFlight,
+            hasArrived = hasArrivedFlag,
+            isVoiceMuted = mutedNow,
             stepDistanceRemainingMeters = stepDistMeters,
             formattedStepDistance = formattedStepDist,
             routeDistanceRemainingMeters = routeDistMeters,

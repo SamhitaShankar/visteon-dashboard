@@ -179,7 +179,7 @@
                 android:maxLines="1"
                 android:paddingHorizontal="12dp"
                 android:paddingVertical="8dp"
-                android:text="[DEBUG] BLE DIAGNOSTICS"
+                android:text="[DEBUG] BT DIAGNOSTICS"
                 android:textColor="#FFFFFF"
                 android:textSize="11sp"
                 android:visibility="gone" />

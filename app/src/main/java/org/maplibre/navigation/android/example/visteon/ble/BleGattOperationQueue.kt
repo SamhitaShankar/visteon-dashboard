@@ -8,8 +8,8 @@ import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * Serialized GATT operation queue ensuring Android BLE receives at most one
- * in-flight operation at a time, with bounded backlog, stale telemetry shedding,
- * callback completion, and timeout watchdog protection.
+ * in-flight operation at a time, with atomic multi-fragment message integrity,
+ * acknowledgement priority, bounded capacity, callback completion, and timeout protection.
  */
 class BleGattOperationQueue(
     private val maxQueueSize: Int = VisteonBleConstants.MAX_GATT_QUEUE_SIZE,
@@ -18,13 +18,14 @@ class BleGattOperationQueue(
 ) {
     enum class Priority {
         CONTROL,    // MTU, service discovery, CCCD subscribe, command responses, device info
-        TELEMETRY   // Nav telemetry packets (coalesceable/droppable under backpressure)
+        TELEMETRY   // Nav telemetry packets (coalesceable/droppable atomically by whole message)
     }
 
     data class QueuedOperation(
         val id: Int,
         val tag: String,
         val priority: Priority,
+        val groupId: Int? = null,
         val execute: () -> Boolean,
         val onDone: (success: Boolean) -> Unit = {}
     )
@@ -33,6 +34,11 @@ class BleGattOperationQueue(
     private val queue = ArrayDeque<QueuedOperation>()
     private var activeOp: QueuedOperation? = null
     private var activeTimeoutFuture: ScheduledFuture<*>? = null
+
+    // Tracks any fragmented telemetry message currently in progress so it is never torn mid-transfer
+    private var startedTelemetryGroupId: Int? = null
+    private val abortedGroupIds = ArrayDeque<Int>()
+
     private val scheduler: ScheduledExecutorService = Executors.newSingleThreadScheduledExecutor { runnable ->
         Thread(runnable, "VisteonBleGattQueue").apply { isDaemon = true }
     }
@@ -41,41 +47,75 @@ class BleGattOperationQueue(
     fun enqueue(
         tag: String,
         priority: Priority = Priority.CONTROL,
+        groupId: Int? = null,
         execute: () -> Boolean,
         onDone: (Boolean) -> Unit = {}
     ): Boolean {
-        if (queue.size >= maxQueueSize) {
-            if (priority == Priority.TELEMETRY) {
-                // Shed oldest stale telemetry entry if queue is saturated, or drop incoming
-                val dropped = removeOldestTelemetryLocked()
-                if (!dropped) {
-                    onErrorEvent("GATT queue full ($maxQueueSize); dropped telemetry '$tag'")
-                    return false
-                }
-            } else {
-                // Make room for higher-priority CONTROL op by shedding telemetry first
-                if (!removeOldestTelemetryLocked()) {
-                    onErrorEvent("GATT queue saturated ($maxQueueSize); rejected control '$tag'")
-                    return false
-                }
+        return enqueueAtomicGroup(
+            priority = priority,
+            groupId = groupId,
+            operations = listOf(GroupItem(tag, execute, onDone))
+        )
+    }
+
+    data class GroupItem(
+        val tag: String,
+        val execute: () -> Boolean,
+        val onDone: (Boolean) -> Unit = {}
+    )
+
+    /**
+     * Enqueues all fragments of a multi-packet message atomically.
+     * Under congestion, sheds only entire *unstarted* older telemetry groups, never
+     * partially discarding an in-flight/started fragmented message.
+     * [Priority.CONTROL] items are inserted after any remaining fragments of the currently
+     * started telemetry group and ahead of unstarted telemetry groups.
+     */
+    @Synchronized
+    fun enqueueAtomicGroup(
+        priority: Priority,
+        groupId: Int? = null,
+        operations: List<GroupItem>
+    ): Boolean {
+        if (operations.isEmpty()) return true
+        if (operations.size > maxQueueSize) {
+            onErrorEvent("GATT atomic group (${operations.size} ops) exceeds queue max ($maxQueueSize)")
+            operations.forEach { it.onDone(false) }
+            return false
+        }
+
+        while (queue.size + operations.size > maxQueueSize) {
+            if (!shedOldestUnstartedTelemetryGroupLocked()) {
+                val label = operations.first().tag
+                onErrorEvent("GATT queue saturated ($maxQueueSize); rejected '$label' (${operations.size} ops)")
+                operations.forEach { it.onDone(false) }
+                return false
             }
         }
 
-        val op = QueuedOperation(
-            id = nextId.getAndIncrement(),
-            tag = tag,
-            priority = priority,
-            execute = execute,
-            onDone = onDone
-        )
-        queue.addLast(op)
+        val queuedOps = operations.map { item ->
+            QueuedOperation(
+                id = nextId.getAndIncrement(),
+                tag = item.tag,
+                priority = priority,
+                groupId = groupId,
+                execute = item.execute,
+                onDone = item.onDone
+            )
+        }
+
+        if (priority == Priority.CONTROL) {
+            insertControlGroupWithPriorityLocked(queuedOps)
+        } else {
+            queuedOps.forEach { queue.addLast(it) }
+        }
+
         drainLocked()
         return true
     }
 
     /**
-     * Must be called from the matching BluetoothGattCallback completion callback
-     * (onMtuChanged, onServicesDiscovered, onCharacteristicWrite, onDescriptorWrite, onCharacteristicRead).
+     * Must be called from the matching BluetoothGattCallback completion callback.
      */
     fun onOperationCompleted(success: Boolean, detail: String = "") {
         val completed: QueuedOperation
@@ -84,6 +124,10 @@ class BleGattOperationQueue(
             activeTimeoutFuture?.cancel(false)
             activeTimeoutFuture = null
             activeOp = null
+            if (!success && completed.priority == Priority.TELEMETRY && completed.groupId != null) {
+                markGroupAbortedLocked(completed.groupId)
+            }
+            updateStartedGroupStateLocked(completed.groupId)
         }
 
         if (!success && detail.isNotBlank()) {
@@ -104,6 +148,8 @@ class BleGattOperationQueue(
         activeTimeoutFuture = null
         val pendingActive = activeOp
         activeOp = null
+        startedTelemetryGroupId = null
+        abortedGroupIds.clear()
         val remaining = queue.toList()
         queue.clear()
 
@@ -117,6 +163,17 @@ class BleGattOperationQueue(
     private fun drainLocked() {
         while (activeOp == null && queue.isNotEmpty()) {
             val next = queue.removeFirst()
+
+            if (next.groupId != null && abortedGroupIds.contains(next.groupId)) {
+                updateStartedGroupStateLocked(next.groupId)
+                next.onDone(false)
+                continue
+            }
+
+            if (next.priority == Priority.TELEMETRY && next.groupId != null) {
+                startedTelemetryGroupId = next.groupId
+            }
+
             activeOp = next
             val started = try {
                 next.execute()
@@ -128,6 +185,10 @@ class BleGattOperationQueue(
             if (!started) {
                 activeOp = null
                 onErrorEvent("GATT op '${next.tag}' failed to initiate")
+                if (next.priority == Priority.TELEMETRY && next.groupId != null) {
+                    markGroupAbortedLocked(next.groupId)
+                }
+                updateStartedGroupStateLocked(next.groupId)
                 next.onDone(false)
                 continue
             }
@@ -148,6 +209,10 @@ class BleGattOperationQueue(
             activeTimeoutFuture = null
             activeOp = null
             timedOut = current
+            if (timedOut.priority == Priority.TELEMETRY && timedOut.groupId != null) {
+                markGroupAbortedLocked(timedOut.groupId)
+            }
+            updateStartedGroupStateLocked(timedOut.groupId)
         }
         onErrorEvent("GATT op '${timedOut.tag}' timed out after ${operationTimeoutMs}ms")
         timedOut.onDone(false)
@@ -156,14 +221,70 @@ class BleGattOperationQueue(
         }
     }
 
-    private fun removeOldestTelemetryLocked(): Boolean {
-        val iterator = queue.iterator()
-        while (iterator.hasNext()) {
-            if (iterator.next().priority == Priority.TELEMETRY) {
-                iterator.remove()
-                return true
+    private fun insertControlGroupWithPriorityLocked(controlOps: List<QueuedOperation>) {
+        // Preserve FIFO order relative to existing CONTROL ops AND remaining fragments of any
+        // already-started telemetry group, while preempting all unstarted telemetry groups.
+        val list = queue.toMutableList()
+        var insertIndex = 0
+        for (i in list.indices) {
+            val existing = list[i]
+            val belongsToStartedGroup = existing.priority == Priority.TELEMETRY &&
+                existing.groupId != null &&
+                existing.groupId == startedTelemetryGroupId
+            if (existing.priority == Priority.CONTROL || belongsToStartedGroup) {
+                insertIndex = i + 1
+            } else {
+                break
             }
         }
-        return false
+        list.addAll(insertIndex, controlOps)
+        queue.clear()
+        queue.addAll(list)
+    }
+
+    private fun shedOldestUnstartedTelemetryGroupLocked(): Boolean {
+        val protectedGroupId = startedTelemetryGroupId
+        val activeGroupId = activeOp?.groupId
+
+        // Find first telemetry item whose group has not started transmitting
+        val candidate = queue.firstOrNull { op ->
+            op.priority == Priority.TELEMETRY &&
+                (op.groupId == null || (op.groupId != protectedGroupId && op.groupId != activeGroupId))
+        } ?: return false
+
+        val shedOps = mutableListOf<QueuedOperation>()
+        val iterator = queue.iterator()
+        while (iterator.hasNext()) {
+            val item = iterator.next()
+            val matches = if (candidate.groupId != null) {
+                item.priority == Priority.TELEMETRY && item.groupId == candidate.groupId
+            } else {
+                item.id == candidate.id
+            }
+            if (matches) {
+                iterator.remove()
+                shedOps.add(item)
+            }
+        }
+        shedOps.forEach { it.onDone(false) }
+        return shedOps.isNotEmpty()
+    }
+
+    private fun updateStartedGroupStateLocked(groupId: Int?) {
+        if (groupId == null || startedTelemetryGroupId != groupId) return
+        val activeStillInGroup = activeOp?.groupId == groupId
+        val moreQueuedInGroup = queue.any { it.groupId == groupId }
+        if (!activeStillInGroup && !moreQueuedInGroup) {
+            startedTelemetryGroupId = null
+        }
+    }
+
+    private fun markGroupAbortedLocked(groupId: Int) {
+        if (!abortedGroupIds.contains(groupId)) {
+            abortedGroupIds.addLast(groupId)
+            while (abortedGroupIds.size > 32) {
+                abortedGroupIds.removeFirst()
+            }
+        }
     }
 }

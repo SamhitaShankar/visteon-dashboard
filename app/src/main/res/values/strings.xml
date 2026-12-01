@@ -19,8 +19,8 @@
     <string name="title_valhalla_navigation">Valhalla Navigation</string>
     <string name="description_vallhalla_navigation">Use Valhalla routing server to generate directions.</string>
 
-    <string name="title_visteon_ble_diagnostics">Visteon BLE Diagnostics</string>
-    <string name="description_visteon_ble_diagnostics">Day 3 ESP32 BLE GATT client diagnostics, telemetry inspection, and local loopback.</string>
+    <string name="title_visteon_ble_diagnostics">Visteon Bluetooth Diagnostics</string>
+    <string name="description_visteon_ble_diagnostics">Day 3 Dashboard transport diagnostics (Bluetooth Classic RFCOMM primary, BLE GATT alt).</string>
 
     <string name="title_graphhopper_navigation">GraphHopper Navigation</string>
     <string name="description_graphhopper_navigation">Use GraphHopper routing server to generate directions.</string>

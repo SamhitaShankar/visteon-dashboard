@@ -18,6 +18,14 @@ object BleProtocolCodec {
     }
 
     fun toNavTelemetryPayload(state: VisteonNavigationState): BleNavTelemetryPayload {
+        val mappedLanes = state.laneGuidance?.map { lane ->
+            BleLanePayload(
+                indications = lane.indications,
+                valid = lane.valid,
+                active = lane.active,
+                validIndication = lane.validIndication
+            )
+        }
         return BleNavTelemetryPayload(
             isNavigating = state.isNavigating,
             isSimulated = state.isSimulated,
@@ -26,8 +34,13 @@ object BleProtocolCodec {
             destinationLongitude = state.destinationLongitude,
             maneuverType = state.maneuverTypeRaw ?: state.maneuverType?.text,
             maneuverModifier = state.maneuverModifierRaw ?: state.maneuverModifier?.text,
+            roundaboutExitNumber = state.roundaboutExitNumber,
+            laneGuidance = mappedLanes,
             currentStreetName = state.upcomingStreetName,
             instructionText = state.instructionText,
+            isRerouting = state.isRerouting,
+            hasArrived = state.hasArrived,
+            isVoiceMuted = state.isVoiceMuted,
             stepDistanceRemainingMeters = state.stepDistanceRemainingMeters,
             formattedStepDistance = state.formattedStepDistance,
             routeDistanceRemainingMeters = state.routeDistanceRemainingMeters,
@@ -57,8 +70,13 @@ object BleProtocolCodec {
             state.destinationName,
             state.maneuverTypeRaw ?: state.maneuverType?.text,
             state.maneuverModifierRaw ?: state.maneuverModifier?.text,
+            state.roundaboutExitNumber,
+            state.laneGuidance,
             state.upcomingStreetName,
             state.instructionText,
+            state.isRerouting,
+            state.hasArrived,
+            state.isVoiceMuted,
             roundedStep,
             roundedRoute,
             roundedDur,
@@ -70,38 +88,51 @@ object BleProtocolCodec {
         ).joinToString("|")
     }
 
-    fun encodeNavStateEnvelope(messageId: Int, state: VisteonNavigationState): ByteArray {
+    fun encodeNavStateEnvelope(
+        messageId: Int,
+        state: VisteonNavigationState,
+        maxMessageBytes: Int = VisteonBleConstants.MAX_MESSAGE_BYTES
+    ): ByteArray {
         val envelope = BleNavEnvelope(
             version = VisteonBleConstants.PROTOCOL_VERSION,
             messageId = messageId,
             type = BleMessageType.NAV_STATE,
             payload = toNavTelemetryPayload(state)
         )
-        return encodeBoundedJson(json.encodeToString(envelope))
+        return encodeBoundedJson(json.encodeToString(envelope), maxMessageBytes)
     }
 
-    fun encodeCommandEnvelope(messageId: Int, command: String, args: Map<String, String> = emptyMap()): ByteArray {
+    fun encodeCommandEnvelope(
+        messageId: Int,
+        command: String,
+        args: Map<String, String> = emptyMap(),
+        maxMessageBytes: Int = VisteonBleConstants.MAX_MESSAGE_BYTES
+    ): ByteArray {
         val envelope = BleCommandEnvelope(
             version = VisteonBleConstants.PROTOCOL_VERSION,
             messageId = messageId,
             type = BleMessageType.COMMAND,
             payload = BleCommandPayload(command = command, args = args)
         )
-        return encodeBoundedJson(json.encodeToString(envelope))
+        return encodeBoundedJson(json.encodeToString(envelope), maxMessageBytes)
     }
 
-    fun encodeCommandResultEnvelope(messageId: Int, result: BleCommandResultPayload): ByteArray {
+    fun encodeCommandResultEnvelope(
+        messageId: Int,
+        result: BleCommandResultPayload,
+        maxMessageBytes: Int = VisteonBleConstants.MAX_MESSAGE_BYTES
+    ): ByteArray {
         val envelope = BleCommandResultEnvelope(
             version = VisteonBleConstants.PROTOCOL_VERSION,
             messageId = messageId,
             type = BleMessageType.COMMAND_RESULT,
             payload = result
         )
-        return encodeBoundedJson(json.encodeToString(envelope))
+        return encodeBoundedJson(json.encodeToString(envelope), maxMessageBytes)
     }
 
-    fun decodeHeader(bytes: ByteArray): Result<BleGenericHeader> {
-        if (bytes.isEmpty() || bytes.size > VisteonBleConstants.MAX_MESSAGE_BYTES) {
+    fun decodeHeader(bytes: ByteArray, maxMessageBytes: Int = VisteonBleConstants.MAX_MESSAGE_BYTES): Result<BleGenericHeader> {
+        if (bytes.isEmpty() || bytes.size > maxMessageBytes) {
             return Result.failure(IllegalArgumentException("Payload size out of bounds: ${bytes.size}"))
         }
         return runCatching {
@@ -119,9 +150,9 @@ object BleProtocolCodec {
         }
     }
 
-    fun decodeCommandEnvelope(bytes: ByteArray): Result<BleCommandEnvelope> {
+    fun decodeCommandEnvelope(bytes: ByteArray, maxMessageBytes: Int = VisteonBleConstants.MAX_MESSAGE_BYTES): Result<BleCommandEnvelope> {
         return runCatching {
-            val header = decodeHeader(bytes).getOrThrow()
+            val header = decodeHeader(bytes, maxMessageBytes).getOrThrow()
             require(header.type == BleMessageType.COMMAND) {
                 "Expected type '${BleMessageType.COMMAND}', got '${header.type}'"
             }
@@ -129,9 +160,9 @@ object BleProtocolCodec {
         }
     }
 
-    fun decodeCommandResultEnvelope(bytes: ByteArray): Result<BleCommandResultEnvelope> {
+    fun decodeCommandResultEnvelope(bytes: ByteArray, maxMessageBytes: Int = VisteonBleConstants.MAX_MESSAGE_BYTES): Result<BleCommandResultEnvelope> {
         return runCatching {
-            val header = decodeHeader(bytes).getOrThrow()
+            val header = decodeHeader(bytes, maxMessageBytes).getOrThrow()
             require(header.type == BleMessageType.COMMAND_RESULT) {
                 "Expected type '${BleMessageType.COMMAND_RESULT}', got '${header.type}'"
             }
@@ -153,10 +184,10 @@ object BleProtocolCodec {
         }
     }
 
-    private fun encodeBoundedJson(jsonText: String): ByteArray {
+    private fun encodeBoundedJson(jsonText: String, maxMessageBytes: Int): ByteArray {
         val bytes = jsonText.encodeToByteArray()
-        require(bytes.size <= VisteonBleConstants.MAX_MESSAGE_BYTES) {
-            "Serialized BLE message (${bytes.size} B) exceeds max ${VisteonBleConstants.MAX_MESSAGE_BYTES} B"
+        require(bytes.size <= maxMessageBytes) {
+            "Serialized message (${bytes.size} B) exceeds max $maxMessageBytes B"
         }
         return bytes
     }

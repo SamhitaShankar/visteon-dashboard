@@ -45,6 +45,14 @@ object BleStatusCode {
 }
 
 @Serializable
+data class BleLanePayload(
+    @SerialName("ind") val indications: List<String> = emptyList(),
+    @SerialName("valid") val valid: Boolean? = null,
+    @SerialName("act") val active: Boolean? = null,
+    @SerialName("v_ind") val validIndication: String? = null
+)
+
+@Serializable
 data class BleNavTelemetryPayload(
     @SerialName("act") val isNavigating: Boolean,
     @SerialName("sim") val isSimulated: Boolean,
@@ -53,8 +61,13 @@ data class BleNavTelemetryPayload(
     @SerialName("dlon") val destinationLongitude: Double? = null,
     @SerialName("mt") val maneuverType: String? = null,
     @SerialName("mm") val maneuverModifier: String? = null,
+    @SerialName("rext") val roundaboutExitNumber: Int? = null,
+    @SerialName("lanes") val laneGuidance: List<BleLanePayload>? = null,
     @SerialName("rd") val currentStreetName: String? = null,
     @SerialName("ins") val instructionText: String? = null,
+    @SerialName("rrt") val isRerouting: Boolean = false,
+    @SerialName("arr") val hasArrived: Boolean = false,
+    @SerialName("mute") val isVoiceMuted: Boolean? = null,
     @SerialName("sdist_m") val stepDistanceRemainingMeters: Double? = null,
     @SerialName("sdist_txt") val formattedStepDistance: String? = null,
     @SerialName("rdist_m") val routeDistanceRemainingMeters: Double? = null,

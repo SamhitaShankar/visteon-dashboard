@@ -4,13 +4,17 @@ import android.app.Activity
 import android.bluetooth.BluetoothAdapter
 import android.content.Intent
 import android.os.Bundle
+import android.view.ContextThemeWrapper
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.fragment.app.DialogFragment
+import org.maplibre.navigation.android.example.R
 import org.maplibre.navigation.android.example.databinding.ActivityVisteonBleDiagnosticsBinding
+import org.maplibre.navigation.android.example.visteon.comm.VisteonCommCoordinator
+import org.maplibre.navigation.android.example.visteon.comm.VisteonTransportType
 
 /**
  * In-place modal diagnostics overlay hosted by [MapLibreNavigationActivity] so active
@@ -25,11 +29,11 @@ class VisteonBleDiagnosticsDialogFragment : DialogFragment() {
     private val permissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
     ) {
-        VisteonBleManager.refreshEnvironmentStatus()
+        VisteonCommCoordinator.refreshEnvironmentStatus()
         if (!BlePermissionHelper.hasAllCoreBlePermissions(requireContext())) {
             Toast.makeText(
                 requireContext(),
-                "Bluetooth permissions are required for physical BLE scan/connect.",
+                "Bluetooth permissions are required for physical scan/connect.",
                 Toast.LENGTH_SHORT
             ).show()
         }
@@ -38,9 +42,13 @@ class VisteonBleDiagnosticsDialogFragment : DialogFragment() {
     private val enableBluetoothLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult()
     ) { result ->
-        VisteonBleManager.refreshEnvironmentStatus()
+        VisteonCommCoordinator.refreshEnvironmentStatus()
         if (result.resultCode == Activity.RESULT_OK) {
-            VisteonBleManager.startScan()
+            if (VisteonCommCoordinator.uiState.value.selectedTransport == VisteonTransportType.BLUETOOTH_CLASSIC_RFCOMM) {
+                VisteonCommCoordinator.startClassicDiscovery()
+            } else {
+                VisteonCommCoordinator.startBleScan()
+            }
         }
     }
 
@@ -49,14 +57,21 @@ class VisteonBleDiagnosticsDialogFragment : DialogFragment() {
         container: ViewGroup?,
         savedInstanceState: Bundle?
     ): View {
-        _binding = ActivityVisteonBleDiagnosticsBinding.inflate(inflater, container, false)
+        // MapLibreNavigationActivity uses a dark theme; wrap with AppTheme (Light) so
+        // diagnostics cards, radio buttons, and the X close button stay high-contrast.
+        val themedContext = ContextThemeWrapper(requireContext(), R.style.AppTheme)
+        val themedInflater = inflater.cloneInContext(themedContext)
+        _binding = ActivityVisteonBleDiagnosticsBinding.inflate(themedInflater, container, false)
         return binding.root
     }
 
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         super.onViewCreated(view, savedInstanceState)
+        isCancelable = true
+        dialog?.setCanceledOnTouchOutside(true)
+
         val controller = VisteonBleDiagnosticsController(
-            context = requireContext(),
+            context = view.context,
             binding = binding,
             lifecycleOwner = viewLifecycleOwner,
             onRequestPermissions = {

@@ -3,6 +3,13 @@ package org.maplibre.navigation.android.example.visteon.model
 import org.maplibre.navigation.core.models.ManeuverModifier
 import org.maplibre.navigation.core.models.StepManeuver
 
+data class VisteonLaneGuidance(
+    val indications: List<String>,
+    val valid: Boolean? = null,
+    val active: Boolean? = null,
+    val validIndication: String? = null
+)
+
 /**
  * Immutable snapshot of vehicle navigation state for the Visteon cluster.
  * Keeps raw numerical values separate from human-readable display formatting.
@@ -19,6 +26,13 @@ data class VisteonNavigationState(
     val maneuverModifierRaw: String? = null,
     val instructionText: String? = null,
     val upcomingStreetName: String? = null,
+    val roundaboutExitNumber: Int? = null,
+    val laneGuidance: List<VisteonLaneGuidance>? = null,
+
+    // Session & Audio State
+    val isRerouting: Boolean = false,
+    val hasArrived: Boolean = false,
+    val isVoiceMuted: Boolean? = null,
 
     // Distance to next maneuver
     val stepDistanceRemainingMeters: Double? = null,

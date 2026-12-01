@@ -1,58 +1,114 @@
 <?xml version="1.0" encoding="utf-8"?>
-<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:background="#F5F5F7"
-    android:fitsSystemWindows="true">
+    android:fitsSystemWindows="true"
+    android:orientation="vertical">
 
+    <!-- Sticky Header Bar (keeps title and dialog X button accessible while scrolling) -->
     <LinearLayout
+        android:id="@+id/layoutStickyHeader"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:orientation="vertical"
-        android:padding="12dp">
+        android:background="#FFFFFF"
+        android:elevation="4dp"
+        android:gravity="center_vertical"
+        android:minHeight="52dp"
+        android:orientation="horizontal"
+        android:paddingStart="16dp"
+        android:paddingTop="4dp"
+        android:paddingEnd="6dp"
+        android:paddingBottom="4dp">
 
-        <!-- Environment & Connection State Card -->
-        <androidx.cardview.widget.CardView
+        <TextView
+            android:id="@+id/tvHeaderTitle"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:ellipsize="end"
+            android:maxLines="2"
+            android:text="Visteon Dashboard Bluetooth"
+            android:textColor="#212121"
+            android:textSize="16sp"
+            android:textStyle="bold" />
+
+        <ImageButton
+            android:id="@+id/btnCloseDiagnostics"
+            android:layout_width="48dp"
+            android:layout_height="48dp"
+            android:background="?attr/selectableItemBackgroundBorderless"
+            android:contentDescription="Close diagnostics"
+            android:minWidth="48dp"
+            android:minHeight="48dp"
+            android:padding="12dp"
+            android:scaleType="centerInside"
+            android:src="@drawable/ic_close_24dp"
+            android:tint="#212121"
+            android:visibility="gone" />
+    </LinearLayout>
+
+    <View
+        android:layout_width="match_parent"
+        android:layout_height="1dp"
+        android:background="#E0E0E0" />
+
+    <ScrollView
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1">
+
+        <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginBottom="10dp"
-            app:cardCornerRadius="8dp"
-            app:cardElevation="3dp">
+            android:orientation="vertical"
+            android:padding="12dp">
 
-            <LinearLayout
+            <!-- Environment, Transport Selector & Connection State Card -->
+            <androidx.cardview.widget.CardView
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:orientation="vertical"
-                android:padding="12dp">
+                android:layout_marginBottom="10dp"
+                app:cardBackgroundColor="#FFFFFF"
+                app:cardCornerRadius="8dp"
+                app:cardElevation="3dp">
 
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:gravity="center_vertical"
-                    android:orientation="horizontal">
+                    android:orientation="vertical"
+                    android:padding="12dp">
 
-                    <TextView
-                        android:layout_width="0dp"
+                    <!-- Primary vs Alternative Transport Selector -->
+                    <RadioGroup
+                        android:id="@+id/rgTransportSelector"
+                        android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:layout_weight="1"
-                        android:text="Visteon ESP32 BLE Central"
-                        android:textColor="#212121"
-                        android:textSize="16sp"
-                        android:textStyle="bold" />
+                        android:orientation="horizontal">
 
-                    <Button
-                        android:id="@+id/btnCloseDiagnostics"
-                        style="@style/Widget.MaterialComponents.Button.OutlinedButton"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:minHeight="40dp"
-                        android:maxLines="1"
-                        android:singleLine="true"
-                        android:text="Close"
-                        android:textSize="12sp"
-                        android:visibility="gone" />
-                </LinearLayout>
+                        <RadioButton
+                            android:id="@+id/rbTransportClassic"
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_weight="1"
+                            android:minHeight="48dp"
+                            android:text="Classic RFCOMM"
+                            android:textColor="#212121"
+                            android:textSize="12sp"
+                            app:buttonTint="@color/colorPrimaryDark" />
+
+                        <RadioButton
+                            android:id="@+id/rbTransportBle"
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_weight="1"
+                            android:minHeight="48dp"
+                            android:text="BLE GATT (Alt)"
+                            android:textColor="#212121"
+                            android:textSize="12sp"
+                            app:buttonTint="@color/colorPrimaryDark" />
+                    </RadioGroup>
 
                 <TextView
                     android:id="@+id/tvEnvironmentStatus"
@@ -69,7 +125,7 @@
                     android:layout_height="wrap_content"
                     android:layout_marginTop="6dp"
                     android:fontFamily="monospace"
-                    android:text="Physical BLE State: DISCONNECTED"
+                    android:text="Physical State: DISCONNECTED"
                     android:textColor="#1565C0"
                     android:textSize="13sp"
                     android:textStyle="bold" />
@@ -91,7 +147,6 @@
                     android:textColor="#616161"
                     android:textSize="12sp" />
 
-                <!-- Responsive two-row primary control layout to avoid wrapping labels -->
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
@@ -120,7 +175,7 @@
                         android:maxLines="1"
                         android:singleLine="true"
                         android:paddingHorizontal="8dp"
-                        android:text="Scan BLE"
+                        android:text="Discover"
                         android:textSize="12sp" />
                 </LinearLayout>
 
@@ -133,14 +188,15 @@
                     android:maxLines="1"
                     android:singleLine="true"
                     android:backgroundTint="#C62828"
-                    android:text="Disconnect BLE"
+                    android:text="Disconnect"
                     android:textColor="#FFFFFF"
                     android:textSize="12sp" />
             </LinearLayout>
         </androidx.cardview.widget.CardView>
 
-        <!-- Scan Results Card -->
+        <!-- Bluetooth Classic Paired & Discovered Devices Section -->
         <androidx.cardview.widget.CardView
+            android:id="@+id/cardClassicDevices"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginBottom="10dp"
@@ -154,10 +210,77 @@
                 android:padding="12dp">
 
                 <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="Paired Devices (Bluetooth Classic)"
+                    android:textColor="#212121"
+                    android:textSize="14sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:id="@+id/tvNoPairedClassic"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="4dp"
+                    android:text="No paired Classic Bluetooth devices."
+                    android:textColor="#757575"
+                    android:textSize="12sp" />
+
+                <androidx.recyclerview.widget.RecyclerView
+                    android:id="@+id/rvClassicPaired"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="6dp"
+                    android:nestedScrollingEnabled="false" />
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="10dp"
+                    android:text="Discovered Devices (Bluetooth Classic)"
+                    android:textColor="#212121"
+                    android:textSize="14sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:id="@+id/tvNoDiscoveredClassic"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="4dp"
+                    android:text="Tap Discover to scan for nearby Raspberry Pi / Classic hosts."
+                    android:textColor="#757575"
+                    android:textSize="12sp" />
+
+                <androidx.recyclerview.widget.RecyclerView
+                    android:id="@+id/rvClassicDiscovered"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="6dp"
+                    android:nestedScrollingEnabled="false" />
+            </LinearLayout>
+        </androidx.cardview.widget.CardView>
+
+        <!-- BLE GATT Scan Results Section (Shown only when BLE Alternative selected) -->
+        <androidx.cardview.widget.CardView
+            android:id="@+id/cardBleDevices"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginBottom="10dp"
+            android:visibility="gone"
+            app:cardCornerRadius="8dp"
+            app:cardElevation="3dp">
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical"
+                android:padding="12dp">
+
+                <TextView
                     android:id="@+id/tvScanHeader"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:text="Discovered Devices (User Authorization Required)"
+                    android:text="BLE Peripherals (User Authorization Required)"
                     android:textColor="#212121"
                     android:textSize="14sp"
                     android:textStyle="bold" />
@@ -167,7 +290,7 @@
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="6dp"
-                    android:text="No peripherals scanned yet. Tap Scan BLE when hardware is powered."
+                    android:text="No BLE peripherals scanned yet. Tap Scan BLE when hardware is powered."
                     android:textColor="#757575"
                     android:textSize="12sp" />
 
@@ -198,9 +321,10 @@
                 android:padding="12dp">
 
                 <TextView
+                    android:id="@+id/tvLoopbackTitle"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:text="[DEBUG] Simulated Loopback Transport (No ESP32 Required)"
+                    android:text="[DEBUG] Simulated Loopback Transport (No Hardware Required)"
                     android:textColor="#E65100"
                     android:textSize="13sp"
                     android:textStyle="bold" />
@@ -209,7 +333,7 @@
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="2dp"
-                    android:text="SIMULATED TRANSPORT ONLY: Physical BLE remains DISCONNECTED unless an actual ESP32 peripheral connects."
+                    android:text="SIMULATED TRANSPORT ONLY: Physical link stays DISCONNECTED unless an actual Visteon Dashboard connects."
                     android:textColor="#5D4037"
                     android:textSize="11sp" />
 
@@ -222,7 +346,7 @@
                     android:text="Inspect live navigation JSON while disconnected"
                     android:textSize="12sp" />
 
-                <!-- Multi-row responsive loopback buttons (no horizontal scroll clipping) -->
+                <!-- Multi-row responsive loopback buttons -->
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
@@ -322,11 +446,11 @@
                     android:maxLines="1"
                     android:singleLine="true"
                     android:backgroundTint="#1565C0"
-                    android:text="Run Protocol Test (MTU 23 &amp; 247)"
+                    android:text="Run RFCOMM Framing Test"
                     android:textColor="#FFFFFF"
                     android:textSize="12sp" />
 
-                <!-- Structured Protocol Fragmentation & Reassembly Verification Section -->
+                <!-- Structured Protocol Verification Section -->
                 <LinearLayout
                     android:id="@+id/layoutProtocolVerification"
                     android:layout_width="match_parent"
@@ -337,6 +461,7 @@
                     android:padding="10dp">
 
                     <TextView
+                        android:id="@+id/tvProtocolCardTitle"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
                         android:text="Protocol Verification Result (Simulated Local Codec)"
@@ -387,7 +512,7 @@
             </LinearLayout>
         </androidx.cardview.widget.CardView>
 
-        <!-- Packet & Error Counters Card -->
+        <!-- Counters Card -->
         <androidx.cardview.widget.CardView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
@@ -402,9 +527,10 @@
                 android:padding="12dp">
 
                 <TextView
+                    android:id="@+id/tvCountersTitle"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:text="Packet &amp; Error Counters"
+                    android:text="Transport Counters"
                     android:textColor="#212121"
                     android:textSize="14sp"
                     android:textStyle="bold" />
@@ -524,5 +650,6 @@
             </LinearLayout>
         </androidx.cardview.widget.CardView>
 
-    </LinearLayout>
-</ScrollView>
+        </LinearLayout>
+    </ScrollView>
+</LinearLayout>

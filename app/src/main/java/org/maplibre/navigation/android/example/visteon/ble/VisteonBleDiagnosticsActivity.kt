@@ -8,9 +8,11 @@ import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import org.maplibre.navigation.android.example.databinding.ActivityVisteonBleDiagnosticsBinding
+import org.maplibre.navigation.android.example.visteon.comm.VisteonCommCoordinator
+import org.maplibre.navigation.android.example.visteon.comm.VisteonTransportType
 
 /**
- * Temporary Day 3 BLE Diagnostics screen exposed from the demo menu.
+ * Unified Day 3 Bluetooth Diagnostics screen (Classic RFCOMM primary, BLE GATT alt).
  * Shares layout and logic cleanly via [VisteonBleDiagnosticsController].
  */
 class VisteonBleDiagnosticsActivity : AppCompatActivity() {
@@ -20,18 +22,22 @@ class VisteonBleDiagnosticsActivity : AppCompatActivity() {
     private val permissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
     ) {
-        VisteonBleManager.refreshEnvironmentStatus()
+        VisteonCommCoordinator.refreshEnvironmentStatus()
         if (!BlePermissionHelper.hasAllCoreBlePermissions(this)) {
-            Toast.makeText(this, "Bluetooth permissions are required for physical BLE scan/connect.", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, "Bluetooth permissions are required for scan/connect.", Toast.LENGTH_SHORT).show()
         }
     }
 
     private val enableBluetoothLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult()
     ) { result ->
-        VisteonBleManager.refreshEnvironmentStatus()
+        VisteonCommCoordinator.refreshEnvironmentStatus()
         if (result.resultCode == Activity.RESULT_OK) {
-            VisteonBleManager.startScan()
+            if (VisteonCommCoordinator.uiState.value.selectedTransport == VisteonTransportType.BLUETOOTH_CLASSIC_RFCOMM) {
+                VisteonCommCoordinator.startClassicDiscovery()
+            } else {
+                VisteonCommCoordinator.startBleScan()
+            }
         }
     }
 

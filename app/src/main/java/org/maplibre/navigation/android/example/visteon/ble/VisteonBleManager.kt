@@ -29,6 +29,9 @@ import kotlinx.coroutines.launch
 import org.maplibre.navigation.android.example.BuildConfig
 import org.maplibre.navigation.android.example.visteon.bridge.NavCommandExecutionResult
 import org.maplibre.navigation.android.example.visteon.bridge.VisteonNavigationBridge
+import org.maplibre.navigation.android.example.visteon.comm.VisteonDashboardTransport
+import org.maplibre.navigation.android.example.visteon.comm.VisteonTransportCallbacks
+import org.maplibre.navigation.android.example.visteon.comm.VisteonTransportType
 import org.maplibre.navigation.android.example.visteon.model.VisteonNavigationState
 import timber.log.Timber
 import java.text.SimpleDateFormat
@@ -38,17 +41,19 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
- * Central Android BLE GATT Client manager for communicating with the Visteon ESP32 display.
- * - Subscribes reactively to [VisteonNavigationBridge.navigationState] without duplicating navigation logic.
- * - Handles scanning, device authorization, serialized GATT writes/reads, MTU negotiation,
- *   packet fragmentation/reassembly, bidirectional command dispatch, and bounded auto-reconnect.
- * - Operates safely when no BLE hardware or peripheral is connected.
+ * Central Android BLE GATT Client manager for communicating with Visteon Dashboard peripherals.
+ * Implements [VisteonDashboardTransport] as the alternative transport alongside Bluetooth Classic RFCOMM.
  */
 @SuppressLint("MissingPermission")
-object VisteonBleManager {
+object VisteonBleManager : VisteonDashboardTransport {
+
+    override val transportType: VisteonTransportType = VisteonTransportType.BLE_GATT
 
     private val _uiState = MutableStateFlow(VisteonBleUiState())
     val uiState: StateFlow<VisteonBleUiState> = _uiState.asStateFlow()
+
+    override val isReady: Boolean
+        get() = _uiState.value.connectionState == BleConnectionState.READY
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -59,6 +64,12 @@ object VisteonBleManager {
 
     @Volatile
     private var appContext: Context? = null
+
+    @Volatile
+    private var transportCallbacks: VisteonTransportCallbacks? = null
+
+    @Volatile
+    private var coordinatorManaged: Boolean = false
 
     private var authorizedStore: AuthorizedDeviceStore? = null
     private var navSubscriptionJob: Job? = null
@@ -130,6 +141,24 @@ object VisteonBleManager {
     @Volatile
     private var pendingCoalescedState: VisteonNavigationState? = null
 
+    override fun init(context: Context, callbacks: VisteonTransportCallbacks) {
+        initWithCoordinator(context, callbacks)
+    }
+
+    fun initWithCoordinator(context: Context, callbacks: VisteonTransportCallbacks) {
+        this.transportCallbacks = callbacks
+        this.coordinatorManaged = true
+        val app = context.applicationContext
+        appContext = app
+        if (authorizedStore == null) {
+            authorizedStore = SharedPreferencesAuthorizedDeviceStore(app)
+        }
+        refreshEnvironmentStatus()
+        if (initialized.compareAndSet(false, true)) {
+            appendDiagnosticLog("VisteonBleManager initialized (coordinator-managed BLE Central)")
+        }
+    }
+
     fun init(context: Context) {
         val app = context.applicationContext
         appContext = app
@@ -138,12 +167,14 @@ object VisteonBleManager {
         }
         refreshEnvironmentStatus()
         if (initialized.compareAndSet(false, true)) {
-            startObservingNavigationState()
-            appendDiagnosticLog("VisteonBleManager initialized (ESP32 BLE Central ready)")
+            if (!coordinatorManaged) {
+                startObservingNavigationState()
+            }
+            appendDiagnosticLog("VisteonBleManager initialized (BLE Central ready)")
         }
     }
 
-    fun refreshEnvironmentStatus() {
+    override fun refreshEnvironmentStatus() {
         val ctx = appContext ?: return
         val adapter = BlePermissionHelper.getBluetoothAdapter(ctx)
         val hasPerms = BlePermissionHelper.hasAllCoreBlePermissions(ctx)
@@ -160,7 +191,7 @@ object VisteonBleManager {
      * Synchronizes adapter state transitions from [BluetoothAdapter.ACTION_STATE_CHANGED]
      * and tears down active scanning or GATT sessions safely if Bluetooth turns OFF.
      */
-    fun onBluetoothAdapterStateChanged(state: Int) {
+    override fun onBluetoothAdapterStateChanged(state: Int) {
         when (state) {
             BluetoothAdapter.STATE_TURNING_OFF,
             BluetoothAdapter.STATE_OFF -> {
@@ -246,7 +277,7 @@ object VisteonBleManager {
                     _uiState.value.connectionState
                 },
                 scanResults = emptyList(),
-                lastStatusBanner = "Scanning for ESP32 BLE peripherals..."
+                lastStatusBanner = "Scanning for Visteon Dashboard BLE peripherals..."
             )
             appendDiagnosticLog("BLE scan started (timeout=${VisteonBleConstants.SCAN_TIMEOUT_MS}ms)")
             scanTimeoutJob?.cancel()
@@ -335,7 +366,7 @@ object VisteonBleManager {
         appendDiagnosticLog("Revoked device authorization: $normalized")
     }
 
-    fun disconnect(manual: Boolean = true) {
+    override fun disconnect(manual: Boolean) {
         manualDisconnectRequested = manual
         reconnectJob?.cancel()
         reconnectJob = null
@@ -357,8 +388,9 @@ object VisteonBleManager {
             deviceInfo = null,
             negotiatedMtu = VisteonBleConstants.DEFAULT_MTU,
             attPayloadSize = VisteonBleConstants.MIN_ATT_PAYLOAD_BYTES,
-            lastStatusBanner = if (manual) "Disconnected manually" else "Disconnected"
+            lastStatusBanner = if (manual) "BLE disconnected manually" else "BLE disconnected"
         )
+        transportCallbacks?.onTransportDisconnected(transportType, if (manual) "Manual disconnect" else "Disconnected")
         appendDiagnosticLog(if (manual) "Manual BLE disconnect completed" else "BLE disconnected")
     }
 
@@ -477,12 +509,106 @@ object VisteonBleManager {
         appendDiagnosticLog(summary)
     }
 
-    fun release() {
+    fun recordLoopbackExecution(
+        summary: String,
+        report: BleDualMtuVerificationReport?,
+        latestNavJson: String,
+        packetCount: Int
+    ) {
+        incrementCounters { it.copy(loopbackRuns = it.loopbackRuns + 1) }
+        _uiState.value = _uiState.value.copy(
+            protocolVerificationReport = report ?: _uiState.value.protocolVerificationReport,
+            latestOutgoingTelemetryJson = latestNavJson,
+            latestOutgoingPacketCount = packetCount,
+            loopbackLastSummary = summary
+        )
+    }
+
+    override fun release() {
         navSubscriptionJob?.cancel()
         navSubscriptionJob = null
         telemetryCoalesceJob?.cancel()
         disconnect(manual = true)
         initialized.set(false)
+    }
+
+    override fun sendTelemetryFrame(messageId: Int, jsonBytes: ByteArray): Boolean {
+        val gatt = activeGatt ?: return false
+        val writeChar = telemetryWriteChar ?: return false
+        if (!isReady) return false
+
+        val packets = try {
+            BlePacketFramer.fragment(messageId, jsonBytes, _uiState.value.attPayloadSize)
+        } catch (e: Exception) {
+            incrementCounters { it.copy(txErrors = it.txErrors + 1) }
+            appendDiagnosticLog("BLE telemetry fragment error: ${e.message}")
+            return false
+        }
+
+        _uiState.value = _uiState.value.copy(
+            latestOutgoingTelemetryJson = jsonBytes.decodeToString(),
+            latestOutgoingPacketCount = packets.size
+        )
+
+        val writeType = resolveWriteType(writeChar)
+        val groupItems = packets.mapIndexed { idx, packet ->
+            val isLast = idx == packets.lastIndex
+            BleGattOperationQueue.GroupItem(
+                tag = "nav#$messageId[${idx + 1}/${packets.size}]",
+                execute = { writeCharacteristicCompat(gatt, writeChar, packet, writeType) },
+                onDone = { success ->
+                    if (success) {
+                        incrementCounters {
+                            it.copy(
+                                txPackets = it.txPackets + 1,
+                                txMessages = if (isLast) it.txMessages + 1 else it.txMessages
+                            )
+                        }
+                    } else {
+                        incrementCounters { it.copy(txErrors = it.txErrors + 1) }
+                    }
+                }
+            )
+        }
+        return gattQueue.enqueueAtomicGroup(
+            priority = BleGattOperationQueue.Priority.TELEMETRY,
+            groupId = messageId,
+            operations = groupItems
+        )
+    }
+
+    override fun sendCommandResultFrame(messageId: Int, resultJsonBytes: ByteArray, requestId: Int): Boolean {
+        val gatt = activeGatt ?: return false
+        val resultChar = commandResultWriteChar ?: return false
+        if (!isReady) return false
+
+        val packets = try {
+            BlePacketFramer.fragment(messageId, resultJsonBytes, _uiState.value.attPayloadSize)
+        } catch (e: Exception) {
+            incrementCounters { it.copy(txErrors = it.txErrors + 1) }
+            appendDiagnosticLog("Failed fragmenting cmd_res: ${e.message}")
+            return false
+        }
+
+        val writeType = resolveWriteType(resultChar)
+        val groupItems = packets.mapIndexed { idx, pkt ->
+            BleGattOperationQueue.GroupItem(
+                tag = "cmd_res#$requestId[${idx + 1}/${packets.size}]",
+                execute = { writeCharacteristicCompat(gatt, resultChar, pkt, writeType) },
+                onDone = { success ->
+                    if (success) {
+                        incrementCounters { it.copy(txPackets = it.txPackets + 1) }
+                    } else {
+                        incrementCounters { it.copy(txErrors = it.txErrors + 1) }
+                    }
+                }
+            )
+        }
+        return gattQueue.enqueueAtomicGroup(
+            priority = BleGattOperationQueue.Priority.CONTROL,
+            groupId = requestId,
+            operations = groupItems
+        )
     }
 
     private fun startObservingNavigationState() {
@@ -572,11 +698,10 @@ object VisteonBleManager {
         )
 
         val writeType = resolveWriteType(writeChar)
-        packets.forEachIndexed { idx, packet ->
+        val groupItems = packets.mapIndexed { idx, packet ->
             val isLast = idx == packets.lastIndex
-            gattQueue.enqueue(
+            BleGattOperationQueue.GroupItem(
                 tag = "nav#$msgId[${idx + 1}/${packets.size}]",
-                priority = BleGattOperationQueue.Priority.TELEMETRY,
                 execute = { writeCharacteristicCompat(gatt, writeChar, packet, writeType) },
                 onDone = { success ->
                     if (success) {
@@ -592,6 +717,11 @@ object VisteonBleManager {
                 }
             )
         }
+        gattQueue.enqueueAtomicGroup(
+            priority = BleGattOperationQueue.Priority.TELEMETRY,
+            groupId = msgId,
+            operations = groupItems
+        )
     }
 
     private fun connectInternal(address: String, displayName: String) {
@@ -807,7 +937,7 @@ object VisteonBleManager {
                 handleUnexpectedDisconnect("CCCD write failed")
                 return
             }
-            appendDiagnosticLog("Subscribed to ESP32 command notifications")
+            appendDiagnosticLog("Subscribed to Dashboard command notifications")
 
             val infoChar = deviceInfoReadChar
             if (infoChar != null) {
@@ -913,7 +1043,7 @@ object VisteonBleManager {
     }
 
     private fun markConnectionReady(gatt: BluetoothGatt) {
-        val deviceName = targetDeviceName ?: gatt.device?.address ?: "ESP32"
+        val deviceName = targetDeviceName ?: gatt.device?.address ?: "Visteon Dashboard"
         val deviceAddr = gatt.device?.address?.uppercase() ?: targetDeviceAddress
 
         _uiState.value = _uiState.value.copy(
@@ -923,10 +1053,15 @@ object VisteonBleManager {
             lastStatusBanner = "READY: $deviceName (MTU ${_uiState.value.negotiatedMtu})"
         )
         appendDiagnosticLog("BLE session READY ($deviceName)")
-        appContext?.let { VisteonBleService.start(it, deviceName) }
+        appContext?.let { VisteonBleService.start(it, "BLE: $deviceName") }
 
-        // Push initial navigation snapshot immediately upon readiness
-        sendTelemetryState(VisteonNavigationBridge.navigationState.value, forceSend = true)
+        val cb = transportCallbacks
+        if (cb != null) {
+            cb.onTransportReady(transportType, deviceName)
+        } else {
+            // Standalone fallback when not coordinator-managed
+            sendTelemetryState(VisteonNavigationBridge.navigationState.value, forceSend = true)
+        }
     }
 
     private fun handleIncomingCommandNotification(
@@ -950,14 +1085,30 @@ object VisteonBleManager {
             }
             is BlePacketReassembler.ReassemblyResult.Complete -> {
                 incrementCounters { it.copy(rxCommands = it.rxCommands + 1) }
-                val result = commandDispatcher.dispatch(assembled.payload, isAuthorized)
-                if (!result.ok && (result.code == BleStatusCode.UNAUTHORIZED || result.code == BleStatusCode.DUPLICATE_COMMAND)) {
-                    incrementCounters { it.copy(duplicateOrUnauthorizedDropped = it.duplicateOrUnauthorizedDropped + 1) }
-                } else if (!result.ok && result.code == BleStatusCode.MALFORMED_REQUEST) {
-                    incrementCounters { it.copy(rxMalformedOrRejected = it.rxMalformedOrRejected + 1) }
+                val cb = transportCallbacks
+                if (cb != null) {
+                    val result = cb.onInboundCommandPayload(
+                        transport = transportType,
+                        rawJsonPayload = assembled.payload,
+                        isAuthorizedSource = isAuthorized,
+                        sourceAddress = sourceAddress
+                    )
+                    if (!result.ok && (result.code == BleStatusCode.UNAUTHORIZED || result.code == BleStatusCode.DUPLICATE_COMMAND)) {
+                        incrementCounters { it.copy(duplicateOrUnauthorizedDropped = it.duplicateOrUnauthorizedDropped + 1) }
+                    } else if (!result.ok && result.code == BleStatusCode.MALFORMED_REQUEST) {
+                        incrementCounters { it.copy(rxMalformedOrRejected = it.rxMalformedOrRejected + 1) }
+                    }
+                    appendCommandLog("IN ${result.command}#${result.requestId} -> ${result.code}: ${result.message}")
+                } else {
+                    val result = commandDispatcher.dispatch(assembled.payload, isAuthorized)
+                    if (!result.ok && (result.code == BleStatusCode.UNAUTHORIZED || result.code == BleStatusCode.DUPLICATE_COMMAND)) {
+                        incrementCounters { it.copy(duplicateOrUnauthorizedDropped = it.duplicateOrUnauthorizedDropped + 1) }
+                    } else if (!result.ok && result.code == BleStatusCode.MALFORMED_REQUEST) {
+                        incrementCounters { it.copy(rxMalformedOrRejected = it.rxMalformedOrRejected + 1) }
+                    }
+                    appendCommandLog("IN ${result.command}#${result.requestId} -> ${result.code}: ${result.message}")
+                    sendCommandResult(gatt, result)
                 }
-                appendCommandLog("IN ${result.command}#${result.requestId} -> ${result.code}: ${result.message}")
-                sendCommandResult(gatt, result)
             }
         }
     }
@@ -1074,5 +1225,6 @@ object VisteonBleManager {
         val updated = (_uiState.value.diagnosticLogs + line)
             .takeLast(VisteonBleConstants.MAX_DIAGNOSTIC_LOG_ENTRIES)
         _uiState.value = _uiState.value.copy(diagnosticLogs = updated)
+        transportCallbacks?.onDiagnosticEvent("BLE", entry)
     }
 }

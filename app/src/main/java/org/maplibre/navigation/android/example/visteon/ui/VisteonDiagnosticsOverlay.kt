@@ -15,6 +15,9 @@ import org.maplibre.navigation.android.example.BuildConfig
 import org.maplibre.navigation.android.example.databinding.LayoutVisteonDiagnosticsOverlayBinding
 import org.maplibre.navigation.android.example.visteon.ble.VisteonBleDiagnosticsDialogFragment
 import org.maplibre.navigation.android.example.visteon.bridge.VisteonNavigationBridge
+import org.maplibre.navigation.android.example.visteon.notifications.NotificationEventType
+import org.maplibre.navigation.android.example.visteon.notifications.VisteonNotificationManager
+import org.maplibre.navigation.android.example.visteon.notifications.VisteonNotificationState
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -61,10 +64,38 @@ class VisteonDiagnosticsOverlay(
 
         lifecycleOwner.lifecycleScope.launch {
             lifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
-                VisteonNavigationBridge.navigationState.collect { state ->
-                    updateUi(state)
+                launch {
+                    VisteonNavigationBridge.navigationState.collect { state ->
+                        updateUi(state)
+                    }
+                }
+                launch {
+                    VisteonNotificationManager.state.collect { notifState ->
+                        updateNotificationPreview(notifState)
+                    }
                 }
             }
+        }
+    }
+
+    private fun updateNotificationPreview(notifState: VisteonNotificationState) {
+        if (!BuildConfig.DEBUG) {
+            binding.tvNotifOverlayPreview.visibility = View.GONE
+            return
+        }
+        val active = notifState.primaryActiveAlert()
+        if (active == null) {
+            binding.tvNotifOverlayPreview.visibility = View.GONE
+            return
+        }
+        val simTag = if (active.isSimulated) "[SIM] " else ""
+        val kind = if (active.eventType == NotificationEventType.CALL_ALERT) "CALL" else "MSG"
+        val details = listOfNotNull(active.sender, active.preview).joinToString(": ")
+        binding.tvNotifOverlayPreview.visibility = View.VISIBLE
+        binding.tvNotifOverlayPreview.text = if (details.isNotBlank()) {
+            "$simTag$kind [${active.appName}] $details"
+        } else {
+            "$simTag$kind [${active.appName}] (${notifState.preferences.privacyMode.displayName})"
         }
     }
 

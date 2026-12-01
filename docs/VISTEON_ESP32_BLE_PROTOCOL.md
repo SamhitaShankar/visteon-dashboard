@@ -162,3 +162,12 @@ The Day 4 media protocol reuses the exact same versioned JSON message schema (`m
 - **Media Commands:** `MEDIA_PLAY`, `MEDIA_PAUSE`, `MEDIA_NEXT`, `MEDIA_PREV`, `MEDIA_SEEK` (`pos_ms`), `MEDIA_GET_STATE`, `MEDIA_VOLUME_UP`, `MEDIA_VOLUME_DOWN`, `MEDIA_SET_VOLUME` (`vol`). Call commands (`CALL_ANSWER`, `CALL_DECLINE`, `CALL_END`) remain reserved (`UNSUPPORTED_COMMAND`).
 - **Progress Extrapolation:** `media_state` is coalesced (not sent every second); `pos_ts` uses Android `SystemClock.elapsedRealtime()` monotonic ms. Receivers extrapolate playing progress independently using their own local monotonic clock from packet receipt time rather than assuming synchronized clocks.
 - See [VISTEON_BLUETOOTH_CLASSIC_PROTOCOL.md](VISTEON_BLUETOOTH_CLASSIC_PROTOCOL.md) Section 6 for complete JSON field definitions.
+
+---
+
+## 8. Day 5A Notification & Incoming Call Alerts
+
+- **Message Types:** `"notif_event"` (`BleNotificationEventEnvelope`) and `"notif_state"` (`BleNotificationStateEnvelope`) reuse the same `4`-byte ATT packet framing (`MAX_MESSAGE_BYTES = 1024 B`; long message previews are automatically truncated before encoding to fit within BLE bounds).
+- **Queue Priority:** `CONTROL > TELEMETRY > NOTIFICATION > ARTWORK` inside `BleGattOperationQueue`. Call alerts and message notifications preempt bulk artwork chunks without starving command ACKs or navigation telemetry.
+- **Privacy & Lifecycle:** `SENDER_AND_PREVIEW`, `SENDER_ONLY`, or `APP_ONLY` privacy filtering runs **before** serialization. Expired/dismissed notifications are never pushed on reconnect (`notif_state` synchronizes only non-expired alerts), and `CALL_ANSWER`, `CALL_DECLINE`, `CALL_END` remain reserved (`UNSUPPORTED_COMMAND`).
+- See [VISTEON_BLUETOOTH_CLASSIC_PROTOCOL.md](VISTEON_BLUETOOTH_CLASSIC_PROTOCOL.md) Section 7 for full schemas and examples.

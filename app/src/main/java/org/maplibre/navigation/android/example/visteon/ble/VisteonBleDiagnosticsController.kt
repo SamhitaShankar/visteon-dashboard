@@ -37,6 +37,11 @@ import org.maplibre.navigation.android.example.visteon.media.MediaPlaybackState
 import org.maplibre.navigation.android.example.visteon.media.VisteonMediaManager
 import org.maplibre.navigation.android.example.visteon.media.VisteonMediaState
 import org.maplibre.navigation.android.example.visteon.media.VisteonNotificationListenerService
+import org.maplibre.navigation.android.example.visteon.notifications.NotificationEventType
+import org.maplibre.navigation.android.example.visteon.notifications.NotificationPrivacyMode
+import org.maplibre.navigation.android.example.visteon.notifications.NotificationSoundMode
+import org.maplibre.navigation.android.example.visteon.notifications.SupportedAppCategory
+import org.maplibre.navigation.android.example.visteon.notifications.VisteonNotificationManager
 import java.util.Locale
 
 /**
@@ -59,6 +64,7 @@ class VisteonBleDiagnosticsController(
     private lateinit var classicDiscoveredAdapter: ClassicDeviceAdapter
     private var receiverRegistered = false
     private var isUpdatingTransportUi = false
+    private var isUpdatingNotifUi = false
     private var isTrackingSeekBar = false
     private var observeJob: Job? = null
 
@@ -77,6 +83,7 @@ class VisteonBleDiagnosticsController(
         setupDeviceLists()
         setupControls()
         setupMediaDiagnosticsControls()
+        setupNotificationDiagnosticsControls()
         setupDebugLoopbackControls()
         observeCommState()
     }
@@ -89,6 +96,7 @@ class VisteonBleDiagnosticsController(
     override fun onResume(owner: LifecycleOwner) {
         VisteonCommCoordinator.refreshEnvironmentStatus()
         VisteonMediaManager.onNotificationAccessChanged()
+        VisteonNotificationManager.onAccessOrEnvironmentChanged()
     }
 
     override fun onStop(owner: LifecycleOwner) {
@@ -427,6 +435,7 @@ class VisteonBleDiagnosticsController(
         binding.tvLatestTelemetryJson.text = ui.latestOutgoingTelemetryJson ?: "(none yet)"
 
         renderMediaPanel(ui)
+        renderNotificationPanel(ui)
 
         binding.tvCommandLogs.text = if (ui.commandLogs.isEmpty()) "(none)" else ui.commandLogs.asReversed().joinToString("\n")
         binding.tvDiagnosticLogs.text = if (ui.diagnosticLogs.isEmpty()) "(none)" else ui.diagnosticLogs.asReversed().joinToString("\n")
@@ -502,6 +511,184 @@ class VisteonBleDiagnosticsController(
         val minutes = totalSec / 60L
         val seconds = totalSec % 60L
         return String.format(Locale.US, "%02d:%02d", minutes, seconds)
+    }
+
+    private fun setupNotificationDiagnosticsControls() {
+        binding.btnNotifAccessSettings.setOnClickListener {
+            runCatching {
+                context.startActivity(VisteonNotificationListenerService.createNotificationAccessSettingsIntent())
+            }.onFailure {
+                Toast.makeText(context, "Unable to open Notification Access settings", Toast.LENGTH_SHORT).show()
+            }
+        }
+
+        binding.cbNotifSms.setOnCheckedChangeListener { _, checked ->
+            if (!isUpdatingNotifUi) VisteonNotificationManager.updatePreferences { it.copy(smsEnabled = checked) }
+        }
+        binding.cbNotifWhatsApp.setOnCheckedChangeListener { _, checked ->
+            if (!isUpdatingNotifUi) VisteonNotificationManager.updatePreferences { it.copy(whatsappEnabled = checked) }
+        }
+        binding.cbNotifInstagram.setOnCheckedChangeListener { _, checked ->
+            if (!isUpdatingNotifUi) VisteonNotificationManager.updatePreferences { it.copy(instagramEnabled = checked) }
+        }
+        binding.cbNotifInternetCalls.setOnCheckedChangeListener { _, checked ->
+            if (!isUpdatingNotifUi) VisteonNotificationManager.updatePreferences { it.copy(internetCallsEnabled = checked) }
+        }
+        binding.cbNotifHistoryEnabled.setOnCheckedChangeListener { _, checked ->
+            if (!isUpdatingNotifUi) VisteonNotificationManager.updatePreferences { it.copy(historyEnabled = checked) }
+        }
+
+        binding.rgNotifPrivacy.setOnCheckedChangeListener { _, checkedId ->
+            if (isUpdatingNotifUi) return@setOnCheckedChangeListener
+            val mode = when (checkedId) {
+                binding.rbPrivacySender.id -> NotificationPrivacyMode.SENDER_ONLY
+                binding.rbPrivacyApp.id -> NotificationPrivacyMode.APP_ONLY
+                else -> NotificationPrivacyMode.SENDER_AND_PREVIEW
+            }
+            VisteonNotificationManager.updatePreferences { it.copy(privacyMode = mode) }
+        }
+
+        binding.rgNotifDuration.setOnCheckedChangeListener { _, checkedId ->
+            if (isUpdatingNotifUi) return@setOnCheckedChangeListener
+            val sec = when (checkedId) {
+                binding.rbDuration3s.id -> 3
+                binding.rbDuration10s.id -> 10
+                else -> 5
+            }
+            VisteonNotificationManager.updatePreferences { it.copy(popupDurationSec = sec) }
+        }
+
+        binding.rgNotifSound.setOnCheckedChangeListener { _, checkedId ->
+            if (isUpdatingNotifUi) return@setOnCheckedChangeListener
+            val sound = when (checkedId) {
+                binding.rbSoundSilent.id -> NotificationSoundMode.SILENT_DASHBOARD
+                else -> NotificationSoundMode.ORIGINAL_APP_SOUND
+            }
+            VisteonNotificationManager.updatePreferences { it.copy(soundMode = sound) }
+        }
+
+        binding.btnNotifDismissLocal.setOnClickListener {
+            VisteonNotificationManager.dismissCurrentFromDashboard()
+        }
+        binding.btnNotifClearHistory.setOnClickListener {
+            VisteonNotificationManager.clearHistory()
+        }
+
+        if (!BuildConfig.DEBUG) {
+            binding.layoutNotifDebugSim.visibility = View.GONE
+            return
+        }
+        binding.layoutNotifDebugSim.visibility = View.VISIBLE
+        binding.btnSimSms.setOnClickListener {
+            VisteonNotificationManager.simulateIncomingMessage(SupportedAppCategory.SMS)
+        }
+        binding.btnSimWhatsApp.setOnClickListener {
+            VisteonNotificationManager.simulateIncomingMessage(SupportedAppCategory.WHATSAPP)
+        }
+        binding.btnSimInstagram.setOnClickListener {
+            VisteonNotificationManager.simulateIncomingMessage(SupportedAppCategory.INSTAGRAM)
+        }
+        binding.btnSimCall.setOnClickListener {
+            VisteonNotificationManager.simulateIncomingCall(SupportedAppCategory.PHONE_CALL)
+        }
+        binding.btnSimEndCall.setOnClickListener {
+            VisteonNotificationManager.simulateCallEnd()
+        }
+        binding.btnVerifyNotifLoop.setOnClickListener {
+            val passed = VisteonCommCoordinator.runNotificationLoopbackVerification()
+            Toast.makeText(
+                context,
+                "Notification Loopback: ${if (passed) "PASS" else "FAIL"}",
+                Toast.LENGTH_SHORT
+            ).show()
+        }
+    }
+
+    private fun renderNotificationPanel(ui: VisteonCommUiState) {
+        val ns = ui.notificationState
+        val prefs = ns.preferences
+        val accessGranted = ns.hasNotificationAccess
+        val ringerText = if (ns.isPhoneSilentOrDnd) "SILENT/DND" else "NORMAL"
+        binding.tvNotifAccessStatus.text =
+            "Access: ${if (accessGranted) "GRANTED" else "DENIED"} | Phone Sound: $ringerText"
+        binding.tvNotifAccessStatus.setTextColor(
+            Color.parseColor(if (accessGranted) "#2E7D32" else "#C62828")
+        )
+        binding.btnNotifAccessSettings.text = if (accessGranted) "Settings" else "Grant Access"
+
+        isUpdatingNotifUi = true
+        try {
+            if (binding.cbNotifSms.isChecked != prefs.smsEnabled) binding.cbNotifSms.isChecked = prefs.smsEnabled
+            if (binding.cbNotifWhatsApp.isChecked != prefs.whatsappEnabled) binding.cbNotifWhatsApp.isChecked = prefs.whatsappEnabled
+            if (binding.cbNotifInstagram.isChecked != prefs.instagramEnabled) binding.cbNotifInstagram.isChecked = prefs.instagramEnabled
+            if (binding.cbNotifInternetCalls.isChecked != prefs.internetCallsEnabled) binding.cbNotifInternetCalls.isChecked = prefs.internetCallsEnabled
+            if (binding.cbNotifHistoryEnabled.isChecked != prefs.historyEnabled) binding.cbNotifHistoryEnabled.isChecked = prefs.historyEnabled
+
+            val targetPrivacyId = when (prefs.privacyMode) {
+                NotificationPrivacyMode.SENDER_ONLY -> binding.rbPrivacySender.id
+                NotificationPrivacyMode.APP_ONLY -> binding.rbPrivacyApp.id
+                NotificationPrivacyMode.SENDER_AND_PREVIEW -> binding.rbPrivacyFull.id
+            }
+            if (binding.rgNotifPrivacy.checkedRadioButtonId != targetPrivacyId) {
+                binding.rgNotifPrivacy.check(targetPrivacyId)
+            }
+
+            val targetDurId = when (prefs.popupDurationSec) {
+                3 -> binding.rbDuration3s.id
+                10 -> binding.rbDuration10s.id
+                else -> binding.rbDuration5s.id
+            }
+            if (binding.rgNotifDuration.checkedRadioButtonId != targetDurId) {
+                binding.rgNotifDuration.check(targetDurId)
+            }
+
+            val targetSoundId = when (prefs.soundMode) {
+                NotificationSoundMode.SILENT_DASHBOARD -> binding.rbSoundSilent.id
+                NotificationSoundMode.ORIGINAL_APP_SOUND -> binding.rbSoundOriginal.id
+            }
+            if (binding.rgNotifSound.checkedRadioButtonId != targetSoundId) {
+                binding.rgNotifSound.check(targetSoundId)
+            }
+        } finally {
+            isUpdatingNotifUi = false
+        }
+
+        val call = ns.activeCall
+        binding.tvNotifActiveCall.text = if (call == null) {
+            "Active Call: None"
+        } else {
+            val sim = if (call.isSimulated) "[SIM] " else ""
+            val who = call.sender ?: call.appName
+            "Active Call: $sim$who (${call.callState ?: "RINGING"}) [${call.appName}]"
+        }
+
+        val msg = ns.activeMessage
+        binding.tvNotifActiveMessage.text = if (msg == null) {
+            "Active Message: None"
+        } else {
+            val sim = if (msg.isSimulated) "[SIM] " else ""
+            val body = listOfNotNull(msg.sender, msg.preview).joinToString(": ").ifBlank { prefs.privacyMode.displayName }
+            "Active Message: $sim[${msg.appName}] $body"
+        }
+        binding.btnNotifDismissLocal.isEnabled = (call != null || msg != null)
+
+        binding.tvNotifHistoryList.text = if (!prefs.historyEnabled) {
+            "History disabled (RAM buffer cleared)."
+        } else if (ns.history.isEmpty()) {
+            "History: (empty)"
+        } else {
+            ns.history.joinToString("\n") { h ->
+                val tag = if (h.eventType == NotificationEventType.CALL_ALERT) "CALL" else "MSG"
+                val sim = if (h.isSimulated) "[SIM] " else ""
+                val info = listOfNotNull(h.sender, h.preview).joinToString(": ").ifBlank { prefs.privacyMode.displayName }
+                "• $sim[$tag:${h.appName}] $info"
+            }
+        }
+
+        if (BuildConfig.DEBUG) {
+            binding.tvNotifLoopbackSummary.text = ui.notificationLoopbackSummary ?: "Notif loopback: not run"
+            binding.tvLatestNotifJson.text = ui.latestOutgoingNotificationJson ?: "No notification payload sent yet."
+        }
     }
 
     private fun renderClassicPanel(ui: VisteonCommUiState) {

@@ -23,6 +23,9 @@ import org.maplibre.navigation.android.example.visteon.ble.BleCommandName
 import org.maplibre.navigation.android.example.visteon.ble.BleCommandResultPayload
 import org.maplibre.navigation.android.example.visteon.ble.BleDualMtuVerificationReport
 import org.maplibre.navigation.android.example.visteon.ble.BleMediaEnvelope
+import org.maplibre.navigation.android.example.visteon.ble.BleMessageType
+import org.maplibre.navigation.android.example.visteon.ble.BleNotificationEventEnvelope
+import org.maplibre.navigation.android.example.visteon.ble.BleNotificationStateEnvelope
 import org.maplibre.navigation.android.example.visteon.ble.BlePacketFramer
 import org.maplibre.navigation.android.example.visteon.ble.BlePacketReassembler
 import org.maplibre.navigation.android.example.visteon.ble.BlePermissionHelper
@@ -53,6 +56,15 @@ import org.maplibre.navigation.android.example.visteon.media.VisteonArtworkProce
 import org.maplibre.navigation.android.example.visteon.media.VisteonMediaManager
 import org.maplibre.navigation.android.example.visteon.media.VisteonMediaState
 import org.maplibre.navigation.android.example.visteon.model.VisteonNavigationState
+import org.maplibre.navigation.android.example.visteon.notifications.NotificationEventType
+import org.maplibre.navigation.android.example.visteon.notifications.NotificationPriority
+import org.maplibre.navigation.android.example.visteon.notifications.NotificationPrivacyFilter
+import org.maplibre.navigation.android.example.visteon.notifications.NotificationPrivacyMode
+import org.maplibre.navigation.android.example.visteon.notifications.SupportedAppCategory
+import org.maplibre.navigation.android.example.visteon.notifications.VisteonNotificationEvent
+import org.maplibre.navigation.android.example.visteon.notifications.VisteonNotificationManager
+import org.maplibre.navigation.android.example.visteon.notifications.VisteonNotificationPreferences
+import org.maplibre.navigation.android.example.visteon.notifications.VisteonNotificationState
 import timber.log.Timber
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -75,6 +87,9 @@ data class VisteonCommUiState(
     val mediaState: VisteonMediaState = VisteonMediaState(),
     val artworkTransferProgress: ArtworkTransferProgress = ArtworkTransferProgress(),
     val mediaLoopbackSummary: String? = null,
+    val notificationState: VisteonNotificationState = VisteonNotificationState(),
+    val latestOutgoingNotificationJson: String? = null,
+    val notificationLoopbackSummary: String? = null,
     val classicState: BluetoothClassicUiState = BluetoothClassicUiState(),
     val bleState: VisteonBleUiState = VisteonBleUiState(),
     val commandLogs: List<String> = emptyList(),
@@ -104,6 +119,7 @@ object VisteonCommCoordinator : VisteonTransportCallbacks {
     private var authorizedStore: AuthorizedDeviceStore? = null
     private var navSubJob: Job? = null
     private var mediaSubJob: Job? = null
+    private var notifSubJob: Job? = null
     private var bleSubJob: Job? = null
     private var classicSubJob: Job? = null
     private var coalesceJob: Job? = null
@@ -136,6 +152,12 @@ object VisteonCommCoordinator : VisteonTransportCallbacks {
 
     @Volatile
     private var activeArtworkTransferId: String? = null
+
+    @Volatile
+    private var lastSentNotifEventKey: String? = null
+
+    @Volatile
+    private var lastSentNotifStateKey: String? = null
 
     private val navHandler = object : NavigationCommandHandler {
         override fun currentNavigationState(): VisteonNavigationState {
@@ -195,6 +217,7 @@ object VisteonCommCoordinator : VisteonTransportCallbacks {
         }
 
         VisteonMediaManager.init(app)
+        VisteonNotificationManager.init(app)
         BluetoothClassicManager.init(app, this)
         VisteonBleManager.initWithCoordinator(app, this)
         refreshEnvironmentStatus()
@@ -203,7 +226,8 @@ object VisteonCommCoordinator : VisteonTransportCallbacks {
             observeTransports()
             observeNavigationTelemetry()
             observeMediaTelemetry()
-            appendDiagnosticLog("SYSTEM", "VisteonCommCoordinator initialized (Classic RFCOMM primary + Media ready)")
+            observeNotificationTelemetry()
+            appendDiagnosticLog("SYSTEM", "VisteonCommCoordinator initialized (Classic RFCOMM primary + Media & Notifications ready)")
         }
     }
 
@@ -225,12 +249,15 @@ object VisteonCommCoordinator : VisteonTransportCallbacks {
         lastSentTransitionKey = null
         lastSentMediaSignature = null
         lastTransferredArtworkId = null
+        lastSentNotifEventKey = null
+        lastSentNotifStateKey = null
         commandDispatcher.resetSession()
 
         _uiState.value = _uiState.value.copy(selectedTransport = transport)
         if (_uiState.value.liveTelemetryInspectionEnabled) {
             updateLocalTelemetryPreview(VisteonNavigationBridge.navigationState.value)
             updateLocalMediaPreview(VisteonMediaManager.mediaState.value)
+            updateLocalNotificationPreview(VisteonNotificationManager.state.value)
         }
         appendDiagnosticLog("TRANSPORT", "Switched active transport -> ${transport.displayName}")
     }
@@ -245,6 +272,7 @@ object VisteonCommCoordinator : VisteonTransportCallbacks {
         BluetoothClassicManager.refreshEnvironmentStatus()
         VisteonBleManager.refreshEnvironmentStatus()
         VisteonMediaManager.refreshActiveSessions()
+        VisteonNotificationManager.onAccessOrEnvironmentChanged()
 
         _uiState.value = _uiState.value.copy(
             isBluetoothAdapterAvailable = adapter != null,
@@ -550,6 +578,95 @@ object VisteonCommCoordinator : VisteonTransportCallbacks {
         return overall
     }
 
+    fun runNotificationLoopbackVerification(): Boolean {
+        if (!BuildConfig.DEBUG) return false
+        val transport = _uiState.value.selectedTransport
+        val isBle = transport == VisteonTransportType.BLE_GATT
+        val maxBytes = if (isBle) VisteonBleConstants.MAX_MESSAGE_BYTES else VisteonClassicConstants.MAX_FRAME_PAYLOAD_BYTES
+        val currentNotif = VisteonNotificationManager.state.value
+        val sampleEvent = currentNotif.primaryActiveAlert() ?: VisteonNotificationEvent(
+            eventId = "sim-notif-loop-1",
+            systemKeyHash = "loopkey001",
+            packageName = "com.whatsapp",
+            appName = "WhatsApp",
+            appCategory = SupportedAppCategory.WHATSAPP,
+            eventType = NotificationEventType.MESSAGE,
+            priority = NotificationPriority.NORMAL_MESSAGE,
+            sender = "Asha",
+            preview = "Turn left after signal [SIM LOOPBACK]",
+            groupName = "Drive Group",
+            timestampMs = System.currentTimeMillis(),
+            expiresAtMs = System.currentTimeMillis() + 5_000L,
+            isSimulated = true
+        )
+
+        val eventJson = BleProtocolCodec.encodeNotificationEventEnvelope(
+            nextId(),
+            sampleEvent,
+            "POST",
+            currentNotif.preferences,
+            maxBytes
+        )
+        val stateJson = BleProtocolCodec.encodeNotificationStateEnvelope(
+            nextId(),
+            currentNotif,
+            maxBytes
+        )
+
+        // Check privacy mode filtering integrity (APP_ONLY must strip sender & preview)
+        val appOnlyJson = BleProtocolCodec.encodeNotificationEventEnvelope(
+            nextId(),
+            sampleEvent,
+            "POST",
+            currentNotif.preferences.copy(privacyMode = NotificationPrivacyMode.APP_ONLY),
+            maxBytes
+        )
+        val appOnlyDecoded = runCatching {
+            BleProtocolCodec.json.decodeFromString<BleNotificationEventEnvelope>(appOnlyJson.decodeToString())
+        }.getOrNull()
+        val privacyOk = appOnlyDecoded != null &&
+            appOnlyDecoded.payload.sender == null &&
+            appOnlyDecoded.payload.preview == null &&
+            appOnlyDecoded.payload.groupName == null
+
+        var transportOk = true
+        listOf(eventJson, stateJson).forEach { frame ->
+            val ok = if (isBle) {
+                val att = BlePacketFramer.computeAttPayloadSize(VisteonBleConstants.DEFAULT_MTU)
+                val pkts = BlePacketFramer.fragment(nextId(), frame, att)
+                val reasm = BlePacketReassembler()
+                var out: ByteArray? = null
+                pkts.forEach { p ->
+                    val res = reasm.onPacketReceived(p)
+                    if (res is BlePacketReassembler.ReassemblyResult.Complete) out = res.payload
+                }
+                out?.contentEquals(frame) == true
+            } else {
+                val rfFrame = RfcommFrameCodec.encodeFrame(frame)
+                val res = RfcommFrameDecoder().feed(rfFrame)
+                res.frames.size == 1 && res.frames[0].contentEquals(frame)
+            }
+            if (!ok) transportOk = false
+        }
+
+        val eventDecodedOk = runCatching {
+            BleProtocolCodec.json.decodeFromString<BleNotificationEventEnvelope>(eventJson.decodeToString()).payload.eventId == sampleEvent.eventId
+        }.getOrDefault(false)
+        val stateDecodedOk = runCatching {
+            BleProtocolCodec.json.decodeFromString<BleNotificationStateEnvelope>(stateJson.decodeToString()).type == BleMessageType.NOTIF_STATE
+        }.getOrDefault(false)
+
+        val overall = privacyOk && transportOk && eventDecodedOk && stateDecodedOk
+        val tag = if (isBle) "BLE-MTU23" else "RFCOMM"
+        val summary = "[$tag SIMULATED NOTIF LOOP] verdict=${if (overall) "PASS" else "FAIL"} | event=${eventJson.size}B | state=${stateJson.size}B | privacyFilter=$privacyOk"
+        _uiState.value = _uiState.value.copy(
+            latestOutgoingNotificationJson = eventJson.decodeToString(),
+            notificationLoopbackSummary = summary
+        )
+        appendDiagnosticLog("NOTIF-LOOP", summary)
+        return overall
+    }
+
     // ---- Transport Callbacks ----
     override fun onTransportReady(transport: VisteonTransportType, deviceName: String) {
         if (transport != _uiState.value.selectedTransport) {
@@ -561,13 +678,16 @@ object VisteonCommCoordinator : VisteonTransportCallbacks {
         lastSentTransitionKey = null
         lastSentMediaSignature = null
         lastTransferredArtworkId = null
+        lastSentNotifEventKey = null
+        lastSentNotifStateKey = null
         cancelActiveArtworkTransfer(sendCancelFrame = false)
 
-        appendDiagnosticLog(transport.name, "Session READY: $deviceName (pushing initial nav & media snapshots)")
+        appendDiagnosticLog(transport.name, "Session READY: $deviceName (pushing initial nav, media & non-expired notif snapshots)")
         val instance = activePhysicalTransport() ?: return
         pushTelemetryToTransport(instance, VisteonNavigationBridge.navigationState.value, forceSend = true)
         val currentMedia = VisteonMediaManager.mediaState.value
         pushMediaToTransport(instance, currentMedia, forceSend = true)
+        pushNotificationStateToTransport(instance, VisteonNotificationManager.state.value, forceSend = true)
         currentMedia.artworkId?.let { artId ->
             VisteonMediaManager.getPreparedArtwork(artId)?.let { prepared ->
                 startArtworkTransfer(instance, prepared)
@@ -583,6 +703,8 @@ object VisteonCommCoordinator : VisteonTransportCallbacks {
             lastSentTransitionKey = null
             lastSentMediaSignature = null
             lastTransferredArtworkId = null
+            lastSentNotifEventKey = null
+            lastSentNotifStateKey = null
         }
     }
 
@@ -654,6 +776,40 @@ object VisteonCommCoordinator : VisteonTransportCallbacks {
                 handleMediaStateUpdate(state)
             }
         }
+    }
+
+    private fun observeNotificationTelemetry() {
+        notifSubJob?.cancel()
+        notifSubJob = scope.launch {
+            VisteonNotificationManager.state.collect { state ->
+                _uiState.value = _uiState.value.copy(notificationState = state)
+                handleNotificationStateUpdate(state)
+            }
+        }
+    }
+
+    private fun handleNotificationStateUpdate(state: VisteonNotificationState) {
+        if (_uiState.value.liveTelemetryInspectionEnabled) {
+            updateLocalNotificationPreview(state)
+        }
+
+        val transport = activePhysicalTransport() ?: return
+        if (!transport.isReady) return
+
+        val op = state.lastSystemEventOp
+        val changed = state.lastChangedEvent
+        val now = System.currentTimeMillis()
+        if (changed != null && op != null) {
+            val isLifecycleClear = op == "REMOVE" || op == "EXPIRE" || op == "SYNC_CLEAR"
+            // Never emit expired new alerts; allow lifecycle removals/expirations so RPi clears its popup cleanly
+            if (isLifecycleClear || !changed.isExpiredAt(now)) {
+                val eventKey = "$op|${changed.eventId}|${changed.eventType.name}|${changed.callState.orEmpty()}|${state.preferences.privacyMode.name}|${state.preferences.soundMode.name}"
+                if (eventKey != lastSentNotifEventKey) {
+                    pushNotificationEventToTransport(transport, changed, op, state.preferences, eventKey)
+                }
+            }
+        }
+        pushNotificationStateToTransport(transport, state, forceSend = false)
     }
 
     private fun handleMediaStateUpdate(state: VisteonMediaState) {
@@ -1001,6 +1157,94 @@ object VisteonCommCoordinator : VisteonTransportCallbacks {
             _uiState.value = _uiState.value.copy(
                 latestOutgoingMediaJson = payload.decodeToString()
             )
+        }
+    }
+
+    private fun pushNotificationEventToTransport(
+        transport: VisteonDashboardTransport,
+        event: VisteonNotificationEvent,
+        op: String,
+        prefs: VisteonNotificationPreferences,
+        eventKey: String
+    ) {
+        val msgId = nextId()
+        val maxBytes = if (transport.transportType == VisteonTransportType.BLE_GATT) {
+            VisteonBleConstants.MAX_MESSAGE_BYTES
+        } else {
+            VisteonClassicConstants.MAX_FRAME_PAYLOAD_BYTES
+        }
+        val payload = try {
+            BleProtocolCodec.encodeNotificationEventEnvelope(msgId, event, op, prefs, maxBytes)
+        } catch (e: Exception) {
+            appendDiagnosticLog("NOTIF", "Event encode error: ${e.message}")
+            return
+        }
+        if (transport.sendNotificationFrame(msgId, payload)) {
+            lastSentNotifEventKey = eventKey
+            _uiState.value = _uiState.value.copy(
+                latestOutgoingNotificationJson = payload.decodeToString()
+            )
+            // Redacted log only (no sender or preview PII)
+            appendDiagnosticLog("NOTIF", "TX $op ${event.appCategory.name} (${event.eventType.name}#${event.eventId}, prio=${event.priority.name})")
+        }
+    }
+
+    private fun pushNotificationStateToTransport(
+        transport: VisteonDashboardTransport,
+        state: VisteonNotificationState,
+        forceSend: Boolean
+    ) {
+        val now = System.currentTimeMillis()
+        val activeCallId = state.activeCall?.takeUnless { it.isExpiredAt(now) }?.eventId.orEmpty()
+        val activeMsgId = state.activeMessage?.takeUnless { it.isExpiredAt(now) }?.eventId.orEmpty()
+        val stateKey = "${state.hasNotificationAccess}|$activeCallId|$activeMsgId|${state.preferences.privacyMode.name}|${state.preferences.soundMode.name}|${state.isPhoneSilentOrDnd}"
+        if (!forceSend && stateKey == lastSentNotifStateKey) return
+
+        val msgId = nextId()
+        val maxBytes = if (transport.transportType == VisteonTransportType.BLE_GATT) {
+            VisteonBleConstants.MAX_MESSAGE_BYTES
+        } else {
+            VisteonClassicConstants.MAX_FRAME_PAYLOAD_BYTES
+        }
+        val payload = try {
+            BleProtocolCodec.encodeNotificationStateEnvelope(msgId, state, maxBytes, now)
+        } catch (e: Exception) {
+            appendDiagnosticLog("NOTIF", "State encode error: ${e.message}")
+            return
+        }
+        if (transport.sendNotificationFrame(msgId, payload)) {
+            lastSentNotifStateKey = stateKey
+            _uiState.value = _uiState.value.copy(
+                latestOutgoingNotificationJson = payload.decodeToString()
+            )
+        }
+    }
+
+    private fun updateLocalNotificationPreview(state: VisteonNotificationState) {
+        val previewId = nextMessageId.get()
+        val maxBytes = if (_uiState.value.selectedTransport == VisteonTransportType.BLE_GATT) {
+            VisteonBleConstants.MAX_MESSAGE_BYTES
+        } else {
+            VisteonClassicConstants.MAX_FRAME_PAYLOAD_BYTES
+        }
+        try {
+            val active = state.primaryActiveAlert()
+            val jsonBytes = if (active != null && state.lastChangedEvent?.eventId == active.eventId) {
+                BleProtocolCodec.encodeNotificationEventEnvelope(
+                    previewId,
+                    active,
+                    state.lastSystemEventOp ?: "POST",
+                    state.preferences,
+                    maxBytes
+                )
+            } else {
+                BleProtocolCodec.encodeNotificationStateEnvelope(previewId, state, maxBytes)
+            }
+            _uiState.value = _uiState.value.copy(
+                latestOutgoingNotificationJson = jsonBytes.decodeToString()
+            )
+        } catch (e: Exception) {
+            appendDiagnosticLog("NOTIF-PREVIEW", "Notification preview error: ${e.message}")
         }
     }
 

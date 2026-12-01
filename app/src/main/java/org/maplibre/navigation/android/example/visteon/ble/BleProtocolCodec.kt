@@ -5,6 +5,10 @@ import kotlinx.serialization.json.Json
 import org.maplibre.navigation.android.example.visteon.media.MediaPlaybackState
 import org.maplibre.navigation.android.example.visteon.media.VisteonMediaState
 import org.maplibre.navigation.android.example.visteon.model.VisteonNavigationState
+import org.maplibre.navigation.android.example.visteon.notifications.NotificationPrivacyFilter
+import org.maplibre.navigation.android.example.visteon.notifications.VisteonNotificationEvent
+import org.maplibre.navigation.android.example.visteon.notifications.VisteonNotificationPreferences
+import org.maplibre.navigation.android.example.visteon.notifications.VisteonNotificationState
 import kotlin.math.ceil
 
 /**
@@ -245,6 +249,109 @@ object BleProtocolCodec {
             messageId = messageId,
             type = BleMessageType.ARTWORK_END,
             payload = end
+        )
+        return encodeBoundedJson(json.encodeToString(envelope), maxMessageBytes)
+    }
+
+    fun toNotificationEventPayload(
+        event: VisteonNotificationEvent,
+        op: String,
+        prefs: VisteonNotificationPreferences,
+        nowMs: Long = System.currentTimeMillis()
+    ): BleNotificationEventPayload {
+        val clean = NotificationPrivacyFilter.apply(event, prefs.privacyMode)
+        val remainingTtl = clean.expiresAtMs?.let { (it - nowMs).coerceAtLeast(0L) }
+        return BleNotificationEventPayload(
+            eventId = clean.eventId,
+            operation = op,
+            eventType = clean.eventType.name,
+            priority = clean.priority.name,
+            appCategory = clean.appCategory.name,
+            packageName = clean.packageName,
+            appName = clean.appName,
+            sender = clean.sender,
+            preview = clean.preview,
+            groupName = clean.groupName,
+            callState = clean.callState,
+            soundMode = prefs.soundMode.name,
+            privacyMode = prefs.privacyMode.name,
+            isSimulated = clean.isSimulated,
+            timestampMs = clean.timestampMs,
+            expiresAtMs = clean.expiresAtMs,
+            remainingTtlMs = remainingTtl
+        )
+    }
+
+    fun toNotificationStatePayload(
+        state: VisteonNotificationState,
+        nowMs: Long = System.currentTimeMillis()
+    ): BleNotificationStatePayload {
+        val validCall = state.activeCall?.takeUnless { it.isExpiredAt(nowMs) }
+            ?.let { toNotificationEventPayload(it, "SYNC", state.preferences, nowMs) }
+        val validMsg = state.activeMessage?.takeUnless { it.isExpiredAt(nowMs) }
+            ?.let { toNotificationEventPayload(it, "SYNC", state.preferences, nowMs) }
+        return BleNotificationStatePayload(
+            hasNotificationAccess = state.hasNotificationAccess,
+            isPhoneSilentOrDnd = state.isPhoneSilentOrDnd,
+            soundMode = state.preferences.soundMode.name,
+            privacyMode = state.preferences.privacyMode.name,
+            activeCall = validCall,
+            activeMessage = validMsg,
+            timestampMs = nowMs
+        )
+    }
+
+    fun encodeNotificationEventEnvelope(
+        messageId: Int,
+        event: VisteonNotificationEvent,
+        op: String,
+        prefs: VisteonNotificationPreferences,
+        maxMessageBytes: Int = VisteonBleConstants.MAX_MESSAGE_BYTES,
+        nowMs: Long = System.currentTimeMillis()
+    ): ByteArray {
+        var payload = toNotificationEventPayload(event, op, prefs, nowMs)
+        var encoded = json.encodeToString(
+            BleNotificationEventEnvelope(
+                version = VisteonBleConstants.PROTOCOL_VERSION,
+                messageId = messageId,
+                type = BleMessageType.NOTIF_EVENT,
+                payload = payload
+            )
+        ).encodeToByteArray()
+
+        // Gracefully shrink preview if multi-byte UTF-8 approaches transport limit
+        var previewLimit = payload.preview?.length ?: 0
+        while (encoded.size > maxMessageBytes && previewLimit > 0) {
+            previewLimit = (previewLimit * 2) / 3
+            val trimmed = payload.preview?.take(previewLimit)?.let { if (it.isEmpty()) null else "$it…" }
+            payload = payload.copy(preview = trimmed)
+            encoded = json.encodeToString(
+                BleNotificationEventEnvelope(
+                    version = VisteonBleConstants.PROTOCOL_VERSION,
+                    messageId = messageId,
+                    type = BleMessageType.NOTIF_EVENT,
+                    payload = payload
+                )
+            ).encodeToByteArray()
+        }
+        require(encoded.size <= maxMessageBytes) {
+            "Serialized notif_event (${encoded.size} B) exceeds max $maxMessageBytes B"
+        }
+        return encoded
+    }
+
+    fun encodeNotificationStateEnvelope(
+        messageId: Int,
+        state: VisteonNotificationState,
+        maxMessageBytes: Int = VisteonBleConstants.MAX_MESSAGE_BYTES,
+        nowMs: Long = System.currentTimeMillis()
+    ): ByteArray {
+        val payload = toNotificationStatePayload(state, nowMs)
+        val envelope = BleNotificationStateEnvelope(
+            version = VisteonBleConstants.PROTOCOL_VERSION,
+            messageId = messageId,
+            type = BleMessageType.NOTIF_STATE,
+            payload = payload
         )
         return encodeBoundedJson(json.encodeToString(envelope), maxMessageBytes)
     }

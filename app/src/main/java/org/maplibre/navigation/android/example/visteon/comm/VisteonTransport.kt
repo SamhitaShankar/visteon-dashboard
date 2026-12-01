@@ -41,6 +41,7 @@ interface VisteonDashboardTransport {
     fun onBluetoothAdapterStateChanged(state: Int)
     fun sendTelemetryFrame(messageId: Int, jsonBytes: ByteArray): Boolean
     fun sendMediaStateFrame(messageId: Int, jsonBytes: ByteArray): Boolean
+    fun sendNotificationFrame(messageId: Int, jsonBytes: ByteArray): Boolean
     fun sendArtworkFrame(messageId: Int, jsonBytes: ByteArray, onComplete: (Boolean) -> Unit): Boolean
     fun sendCommandResultFrame(messageId: Int, resultJsonBytes: ByteArray, requestId: Int): Boolean
     fun disconnect(manual: Boolean)

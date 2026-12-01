@@ -485,17 +485,30 @@ object BluetoothClassicManager : VisteonDashboardTransport {
     }
 
     override fun sendMediaStateFrame(messageId: Int, jsonBytes: ByteArray): Boolean {
+        return enqueueFrameWithPriority(messageId, jsonBytes, RfcommWriteQueue.Priority.MEDIA, "media")
+    }
+
+    override fun sendNotificationFrame(messageId: Int, jsonBytes: ByteArray): Boolean {
+        return enqueueFrameWithPriority(messageId, jsonBytes, RfcommWriteQueue.Priority.NOTIFICATION, "notif")
+    }
+
+    private fun enqueueFrameWithPriority(
+        messageId: Int,
+        jsonBytes: ByteArray,
+        priority: RfcommWriteQueue.Priority,
+        tag: String
+    ): Boolean {
         if (!isReady) return false
         val framed = try {
             RfcommFrameCodec.encodeFrame(jsonBytes)
         } catch (e: Exception) {
             incrementCounters { it.copy(txErrors = it.txErrors + 1) }
-            logEvent("RFCOMM media frame encode error: ${e.message}")
+            logEvent("RFCOMM $tag frame encode error: ${e.message}")
             return false
         }
         val queued = writeQueue.enqueue(
             id = messageId,
-            priority = RfcommWriteQueue.Priority.MEDIA,
+            priority = priority,
             frameBytes = framed
         )
         updateQueueStats()

@@ -616,6 +616,19 @@ object VisteonBleManager : VisteonDashboardTransport {
     }
 
     override fun sendMediaStateFrame(messageId: Int, jsonBytes: ByteArray): Boolean {
+        return sendAtomicTelemetryFrame(messageId, jsonBytes, BleGattOperationQueue.Priority.TELEMETRY, "media")
+    }
+
+    override fun sendNotificationFrame(messageId: Int, jsonBytes: ByteArray): Boolean {
+        return sendAtomicTelemetryFrame(messageId, jsonBytes, BleGattOperationQueue.Priority.NOTIFICATION, "notif")
+    }
+
+    private fun sendAtomicTelemetryFrame(
+        messageId: Int,
+        jsonBytes: ByteArray,
+        priority: BleGattOperationQueue.Priority,
+        tag: String
+    ): Boolean {
         val gatt = activeGatt ?: return false
         val writeChar = telemetryWriteChar ?: return false
         if (!isReady) return false
@@ -624,7 +637,7 @@ object VisteonBleManager : VisteonDashboardTransport {
             BlePacketFramer.fragment(messageId, jsonBytes, _uiState.value.attPayloadSize)
         } catch (e: Exception) {
             incrementCounters { it.copy(txErrors = it.txErrors + 1) }
-            appendDiagnosticLog("BLE media fragment error: ${e.message}")
+            appendDiagnosticLog("BLE $tag fragment error: ${e.message}")
             return false
         }
 
@@ -632,7 +645,7 @@ object VisteonBleManager : VisteonDashboardTransport {
         val groupItems = packets.mapIndexed { idx, packet ->
             val isLast = idx == packets.lastIndex
             BleGattOperationQueue.GroupItem(
-                tag = "media#$messageId[${idx + 1}/${packets.size}]",
+                tag = "$tag#$messageId[${idx + 1}/${packets.size}]",
                 execute = { writeCharacteristicCompat(gatt, writeChar, packet, writeType) },
                 onDone = { success ->
                     if (success) {
@@ -649,7 +662,7 @@ object VisteonBleManager : VisteonDashboardTransport {
             )
         }
         return gattQueue.enqueueAtomicGroup(
-            priority = BleGattOperationQueue.Priority.TELEMETRY,
+            priority = priority,
             groupId = messageId,
             operations = groupItems
         )

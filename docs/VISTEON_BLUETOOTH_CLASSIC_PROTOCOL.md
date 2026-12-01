@@ -240,3 +240,88 @@ Call commands (`CALL_ANSWER`, `CALL_DECLINE`, `CALL_END`) remain reserved and re
 
 ### 6.4 Navigation Voice & Music Coexistence Note
 MapLibre navigation TTS (`SpeechPlayerProvider` / `AndroidSpeechPlayer` / `Api26AudioFocusDelegate`) uses `USAGE_ASSISTANCE_NAVIGATION_GUIDANCE` + `CONTENT_TYPE_SPEECH` with `AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK`, releasing focus immediately on utterance completion, `onStop`, `onError`, `setMuted(true)`, `onOffRoute`, and `onDestroy`. Android OS / `AudioFlinger` determines exact duck attenuation without a public third-party API to override duck percentage safely.
+
+---
+
+## 7. Day 5A Notification & Incoming Call Alerts
+
+### 7.1 Outgoing `notif_event` (`"t": "notif_event"`)
+Emitted for supported notifications (Default SMS app, WhatsApp, Instagram DMs) and structured incoming/active call alerts (Cellular Dialer, WhatsApp Calls, Instagram Calls), plus lifecycle operations (`"POST"`, `"UPDATE"`, `"REMOVE"`, `"EXPIRE"`).
+
+```json
+{
+  "v": 1,
+  "id": 24,
+  "t": "notif_event",
+  "p": {
+    "eid": "3f9a1c2e4b8d102a-2",
+    "op": "POST",
+    "type": "MESSAGE",
+    "prio": "NORMAL_MESSAGE",
+    "cat": "WHATSAPP",
+    "pkg": "com.whatsapp",
+    "app": "WhatsApp",
+    "sender": "Asha",
+    "preview": "Meet at Starbucks exit in 10m",
+    "grp": "Weekend Drive",
+    "call_state": null,
+    "snd": "ORIGINAL_APP_SOUND",
+    "priv": "SENDER_AND_PREVIEW",
+    "sim": false,
+    "ts_ms": 1733068000000,
+    "exp_ms": 1733068005000,
+    "ttl_ms": 5000
+  }
+}
+```
+
+### 7.2 Outgoing `notif_state` (`"t": "notif_state"`)
+Synchronizes active non-expired notification/call state immediately upon RFCOMM/BLE connection readiness (`onTransportReady`) and whenever active state or privacy/sound preferences change.
+
+```json
+{
+  "v": 1,
+  "id": 25,
+  "t": "notif_state",
+  "p": {
+    "perm": true,
+    "dnd": false,
+    "snd": "ORIGINAL_APP_SOUND",
+    "priv": "SENDER_AND_PREVIEW",
+    "call": {
+      "eid": "7a11c02b99e40012-3",
+      "op": "SYNC",
+      "type": "CALL_ALERT",
+      "prio": "HIGH_CALL",
+      "cat": "PHONE_CALL",
+      "pkg": "com.google.android.dialer",
+      "app": "Phone",
+      "sender": "Dad",
+      "preview": "Incoming mobile call",
+      "grp": null,
+      "call_state": "RINGING",
+      "snd": "ORIGINAL_APP_SOUND",
+      "priv": "SENDER_AND_PREVIEW",
+      "sim": false,
+      "ts_ms": 1733068010000,
+      "exp_ms": 1733068070000,
+      "ttl_ms": 58200
+    },
+    "msg": null,
+    "ts_ms": 1733068011800
+  }
+}
+```
+
+### 7.3 Priority, Privacy, Lifecycle & Sound Rules
+- **RFCOMM Queue Priority:** `CONTROL > TELEMETRY > NOTIFICATION > MEDIA > ARTWORK`. Incoming calls and notifications preempt bulk artwork transfers and queued media state without starving command ACKs or navigation telemetry.
+- **Privacy Enforcement (`priv`):** Applied **before** Bluetooth serialization:
+  - `SENDER_AND_PREVIEW`: Sends `app`, `sender`, `grp`, and `preview` (truncated).
+  - `SENDER_ONLY`: Sets `preview = null`.
+  - `APP_ONLY`: Sets `sender = null`, `grp = null`, `preview = null`.
+- **Lifecycle & Reconnection:**
+  - `CALL_ALERT` (`HIGH_CALL`) takes precedence over `MESSAGE` (`NORMAL_MESSAGE`).
+  - Messages automatically expire after configured duration (`3s`, `5s` default, or `10s`), emitting `op: "EXPIRE"`.
+  - Pre-existing notifications are **not** replayed when `NotificationListenerService` connects; expired or locally dismissed items are **not** re-sent after Bluetooth reconnection.
+  - Dashboard dismissal removes only Visteon/Bluetooth state and never cancels the original Android notification.
+- **Sound & Call Controls:** Phone notification sounds are preserved natively (`ORIGINAL_APP_SOUND` default; `SILENT_DASHBOARD` disables any Visteon sound without changing Android DND/channels/global volume). Call control commands (`CALL_ANSWER`, `CALL_DECLINE`, `CALL_END`) remain reserved for Day 5B (`UNSUPPORTED_COMMAND`).

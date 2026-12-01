@@ -7,16 +7,19 @@ import android.provider.Settings
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 import androidx.core.app.NotificationManagerCompat
+import org.maplibre.navigation.android.example.visteon.notifications.VisteonNotificationManager
 import timber.log.Timber
 import java.util.concurrent.CopyOnWriteArraySet
 
 /**
  * Shared NotificationListenerService enabling Android MediaSessionManager access in Day 4
- * and structured cleanly for future Day 5 SMS/WhatsApp/Instagram/Call notifications.
+ * and SMS/WhatsApp/Instagram/Call notifications in Day 5A.
  */
 class VisteonNotificationListenerService : NotificationListenerService() {
 
     interface NotificationEventObserver {
+        fun onListenerConnected(existingActiveKeys: Collection<String>) {}
+        fun onListenerDisconnected() {}
         fun onNotificationPosted(sbn: StatusBarNotification)
         fun onNotificationRemoved(sbn: StatusBarNotification)
     }
@@ -24,13 +27,26 @@ class VisteonNotificationListenerService : NotificationListenerService() {
     override fun onListenerConnected() {
         super.onListenerConnected()
         Timber.i("VisteonNotificationListenerService connected")
+        val existingKeys = try {
+            activeNotifications?.mapNotNull { it?.key } ?: emptyList()
+        } catch (_: Exception) {
+            emptyList()
+        }
         VisteonMediaManager.onNotificationAccessChanged()
+        VisteonNotificationManager.onAccessOrEnvironmentChanged(existingKeys)
+        observers.forEach { observer ->
+            runCatching { observer.onListenerConnected(existingKeys) }
+        }
     }
 
     override fun onListenerDisconnected() {
         super.onListenerDisconnected()
         Timber.w("VisteonNotificationListenerService disconnected")
         VisteonMediaManager.onNotificationAccessChanged()
+        VisteonNotificationManager.onAccessOrEnvironmentChanged()
+        observers.forEach { observer ->
+            runCatching { observer.onListenerDisconnected() }
+        }
     }
 
     override fun onNotificationPosted(sbn: StatusBarNotification?) {

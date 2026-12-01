@@ -138,10 +138,11 @@ class RfcommWriteQueue(
     private val maxQueueSize: Int = VisteonClassicConstants.MAX_WRITE_QUEUE_SIZE
 ) {
     enum class Priority {
-        CONTROL,    // Highest: command acknowledgements
-        TELEMETRY,  // High: navigation state updates (coalesces older queued TELEMETRY)
-        MEDIA,      // Medium: media state updates (coalesces older queued MEDIA)
-        ARTWORK     // Lowest: chunked album artwork frames
+        CONTROL,      // Highest: command acknowledgements
+        TELEMETRY,    // High: navigation state updates (coalesces older queued TELEMETRY)
+        NOTIFICATION, // High-normal: call alerts & message notifications
+        MEDIA,        // Medium: media state updates (coalesces older queued MEDIA)
+        ARTWORK       // Lowest: chunked album artwork frames
     }
 
     data class FrameWriteItem(
@@ -231,8 +232,8 @@ class RfcommWriteQueue(
     fun droppedTelemetryCount(): Long = droppedStaleTelemetryCount
 
     private fun shedLowestPriorityLocked(incomingPriority: Priority): Boolean {
-        // Prefer shedding ARTWORK, then MEDIA, then TELEMETRY
-        val order = listOf(Priority.ARTWORK, Priority.MEDIA, Priority.TELEMETRY)
+        // Prefer shedding ARTWORK, then MEDIA, then NOTIFICATION, then TELEMETRY
+        val order = listOf(Priority.ARTWORK, Priority.MEDIA, Priority.NOTIFICATION, Priority.TELEMETRY)
         for (p in order) {
             if (p.ordinal < incomingPriority.ordinal && p != Priority.ARTWORK) continue
             val it = queue.iterator()

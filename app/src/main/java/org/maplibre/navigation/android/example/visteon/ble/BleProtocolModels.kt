@@ -18,9 +18,13 @@ object BleMessageType {
     const val ARTWORK_CHUNK = "artwork_chunk"
     const val ARTWORK_END = "artwork_end"
 
-    // Backward-compatible alias + reserved call types
+    // Day 5A Notification & Call Alert types
+    const val NOTIF_EVENT = "notif_event"
+    const val NOTIF_STATE = "notif_state"
+
+    // Backward-compatible alias + reserved call command types
     const val MEDIA_STATE_RESERVED = MEDIA_STATE
-    const val CALL_STATE_RESERVED = "call_state"
+    const val CALL_STATE_RESERVED = NOTIF_STATE
     const val MEDIA_CMD_RESERVED = "media_cmd"
     const val CALL_CMD_RESERVED = "call_cmd"
 }
@@ -216,6 +220,54 @@ data class BleArtworkEndEnvelope(
     @SerialName("id") val messageId: Int,
     @SerialName("t") val type: String = BleMessageType.ARTWORK_END,
     @SerialName("p") val payload: BleArtworkEndPayload
+)
+
+@Serializable
+data class BleNotificationEventPayload(
+    @SerialName("eid") val eventId: String,
+    @SerialName("op") val operation: String,
+    @SerialName("type") val eventType: String,
+    @SerialName("prio") val priority: String,
+    @SerialName("cat") val appCategory: String,
+    @SerialName("pkg") val packageName: String,
+    @SerialName("app") val appName: String,
+    @SerialName("sender") val sender: String? = null,
+    @SerialName("preview") val preview: String? = null,
+    @SerialName("grp") val groupName: String? = null,
+    @SerialName("call_state") val callState: String? = null,
+    @SerialName("snd") val soundMode: String,
+    @SerialName("priv") val privacyMode: String,
+    @SerialName("sim") val isSimulated: Boolean = false,
+    @SerialName("ts_ms") val timestampMs: Long,
+    @SerialName("exp_ms") val expiresAtMs: Long? = null,
+    @SerialName("ttl_ms") val remainingTtlMs: Long? = null
+)
+
+@Serializable
+data class BleNotificationStatePayload(
+    @SerialName("perm") val hasNotificationAccess: Boolean,
+    @SerialName("dnd") val isPhoneSilentOrDnd: Boolean = false,
+    @SerialName("snd") val soundMode: String,
+    @SerialName("priv") val privacyMode: String,
+    @SerialName("call") val activeCall: BleNotificationEventPayload? = null,
+    @SerialName("msg") val activeMessage: BleNotificationEventPayload? = null,
+    @SerialName("ts_ms") val timestampMs: Long
+)
+
+@Serializable
+data class BleNotificationEventEnvelope(
+    @SerialName("v") val version: Int = VisteonBleConstants.PROTOCOL_VERSION,
+    @SerialName("id") val messageId: Int,
+    @SerialName("t") val type: String = BleMessageType.NOTIF_EVENT,
+    @SerialName("p") val payload: BleNotificationEventPayload
+)
+
+@Serializable
+data class BleNotificationStateEnvelope(
+    @SerialName("v") val version: Int = VisteonBleConstants.PROTOCOL_VERSION,
+    @SerialName("id") val messageId: Int,
+    @SerialName("t") val type: String = BleMessageType.NOTIF_STATE,
+    @SerialName("p") val payload: BleNotificationStatePayload
 )
 
 /**

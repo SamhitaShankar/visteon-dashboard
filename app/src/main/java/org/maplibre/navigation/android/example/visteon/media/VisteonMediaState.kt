@@ -46,6 +46,19 @@ data class MediaCommandExecutionResult(
     val maxVolume: Int? = null
 )
 
+data class PendingSeekState(
+    val targetPositionMs: Long,
+    val issuedAtElapsedMs: Long,
+    val tokenId: String?,
+    val trackKey: String?
+)
+
+data class ResolvedPlaybackAnchor(
+    val positionMs: Long?,
+    val positionTimestampMs: Long,
+    val keepPendingSeek: Boolean
+)
+
 /**
  * Immutable snapshot of Android's active media playback session and audio stream volume.
  */
@@ -90,6 +103,54 @@ data class VisteonMediaState(
     }
 
     companion object {
+        const val SEEK_RECONCILE_TIMEOUT_MS = 2500L
+        const val SEEK_MATCH_TOLERANCE_MS = 3000L
+
+        /**
+         * Reconciles an incoming MediaController snapshot against an in-flight user seek request
+         * so stale pre-seek controller snapshots cannot briefly jump the UI backwards before
+         * the media app completes the seek. Automatically clears when:
+         * - Session/track changed or playback stopped/errored
+         * - Pending seek timed out ([SEEK_RECONCILE_TIMEOUT_MS])
+         * - Reported position arrived near [PendingSeekState.targetPositionMs]
+         */
+        fun reconcilePlaybackAnchor(
+            pending: PendingSeekState?,
+            reportedPosMs: Long?,
+            reportedAnchorElapsedMs: Long,
+            mappedState: MediaPlaybackState,
+            currentTokenId: String?,
+            currentTrackKey: String?,
+            nowElapsedRealtimeMs: Long
+        ): ResolvedPlaybackAnchor {
+            if (pending == null) {
+                return ResolvedPlaybackAnchor(reportedPosMs, reportedAnchorElapsedMs, keepPendingSeek = false)
+            }
+            val sameSessionAndTrack = pending.tokenId == currentTokenId && pending.trackKey == currentTrackKey
+            val validState = mappedState != MediaPlaybackState.STOPPED &&
+                mappedState != MediaPlaybackState.ERROR &&
+                mappedState != MediaPlaybackState.UNAVAILABLE
+            val withinTimeout = (nowElapsedRealtimeMs - pending.issuedAtElapsedMs) in 0L until SEEK_RECONCILE_TIMEOUT_MS
+
+            if (!sameSessionAndTrack || !validState || !withinTimeout) {
+                return ResolvedPlaybackAnchor(reportedPosMs, reportedAnchorElapsedMs, keepPendingSeek = false)
+            }
+
+            if (reportedPosMs != null &&
+                kotlin.math.abs(reportedPosMs - pending.targetPositionMs) <= SEEK_MATCH_TOLERANCE_MS
+            ) {
+                // Player confirmed new position -> accept true player anchor cleanly
+                return ResolvedPlaybackAnchor(reportedPosMs, reportedAnchorElapsedMs, keepPendingSeek = false)
+            }
+
+            // Hold pending seek target until player confirms or timeout expires
+            return ResolvedPlaybackAnchor(
+                positionMs = pending.targetPositionMs,
+                positionTimestampMs = pending.issuedAtElapsedMs,
+                keepPendingSeek = true
+            )
+        }
+
         fun calculatePlaybackPositionMs(
             isSessionActive: Boolean,
             playbackState: MediaPlaybackState,

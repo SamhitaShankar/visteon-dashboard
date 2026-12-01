@@ -56,6 +56,8 @@ object VisteonMediaManager {
     private var audioManager: AudioManager? = null
     private var activeController: MediaController? = null
     private var activeTokenId: String? = null
+    private var pendingSeek: PendingSeekState? = null
+    private var pendingSeekTimeoutRunnable: Runnable? = null
     private var artworkJob: Job? = null
     private var lastArtworkSourceKey: String? = null
 
@@ -267,6 +269,16 @@ object VisteonMediaManager {
             )
         }
         val clampedPos = state.durationMs?.takeIf { it > 0L }?.let { minOf(positionMs, it) } ?: positionMs
+        val nowElapsed = SystemClock.elapsedRealtime()
+        val trackKey = buildTrackKey(state.sourcePackage, state.title, state.album)
+        armPendingSeek(clampedPos, nowElapsed, activeTokenId, trackKey)
+
+        // Optimistically update anchor immediately so SeekBar/timer never snaps back while player seeks
+        _mediaState.value = state.copy(
+            positionMs = clampedPos,
+            positionTimestampMs = nowElapsed,
+            timestampMs = System.currentTimeMillis()
+        )
         controller.transportControls.seekTo(clampedPos)
         MediaCommandExecutionResult(
             dispatched = true,
@@ -451,10 +463,26 @@ object VisteonMediaManager {
             canSeek = (actionsMask and PlaybackState.ACTION_SEEK_TO) != 0L
         )
 
-        val posMs = pb?.position?.takeIf { it >= 0L }
+        val rawPosMs = pb?.position?.takeIf { it >= 0L }
         // PlaybackState.lastPositionUpdateTime is in SystemClock.elapsedRealtime() monotonic ms
-        val posTs = pb?.lastPositionUpdateTime?.takeIf { it > 0L } ?: SystemClock.elapsedRealtime()
+        val rawPosTs = pb?.lastPositionUpdateTime?.takeIf { it > 0L } ?: SystemClock.elapsedRealtime()
         val speed = pb?.playbackSpeed
+        val nowElapsed = SystemClock.elapsedRealtime()
+        val trackKey = buildTrackKey(pkg, title, album)
+        val resolved = VisteonMediaState.reconcilePlaybackAnchor(
+            pending = pendingSeek,
+            reportedPosMs = rawPosMs,
+            reportedAnchorElapsedMs = rawPosTs,
+            mappedState = mappedState,
+            currentTokenId = activeTokenId,
+            currentTrackKey = trackKey,
+            nowElapsedRealtimeMs = nowElapsed
+        )
+        if (!resolved.keepPendingSeek) {
+            clearPendingSeek()
+        }
+        val posMs = resolved.positionMs
+        val posTs = resolved.positionTimestampMs
 
         val prev = _mediaState.value
         val sourceBitmap = VisteonArtworkProcessor.extractBitmap(meta)
@@ -541,6 +569,7 @@ object VisteonMediaManager {
     }
 
     private fun detachActiveControllerLocked() {
+        clearPendingSeek()
         val current = activeController
         activeController = null
         activeTokenId = null
@@ -550,6 +579,29 @@ object VisteonMediaManager {
             } catch (_: Exception) {
             }
         }
+    }
+
+    private fun buildTrackKey(pkg: String?, title: String?, album: String?): String {
+        return "${pkg.orEmpty()}|${title.orEmpty()}|${album.orEmpty()}"
+    }
+
+    private fun armPendingSeek(targetPosMs: Long, issuedElapsedMs: Long, tokenId: String?, trackKey: String) {
+        pendingSeekTimeoutRunnable?.let { mainHandler.removeCallbacks(it) }
+        pendingSeek = PendingSeekState(targetPosMs, issuedElapsedMs, tokenId, trackKey)
+        val timeoutTask = Runnable {
+            if (pendingSeek?.issuedAtElapsedMs == issuedElapsedMs) {
+                pendingSeek = null
+                publishStateFromActiveController()
+            }
+        }
+        pendingSeekTimeoutRunnable = timeoutTask
+        mainHandler.postDelayed(timeoutTask, VisteonMediaState.SEEK_RECONCILE_TIMEOUT_MS)
+    }
+
+    private fun clearPendingSeek() {
+        pendingSeekTimeoutRunnable?.let { mainHandler.removeCallbacks(it) }
+        pendingSeekTimeoutRunnable = null
+        pendingSeek = null
     }
 
     private fun ensureSessionListenerRegistered() {

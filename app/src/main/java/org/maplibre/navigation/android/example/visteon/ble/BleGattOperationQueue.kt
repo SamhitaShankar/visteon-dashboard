@@ -17,9 +17,10 @@ class BleGattOperationQueue(
     private val onErrorEvent: (String) -> Unit = {}
 ) {
     enum class Priority {
-        CONTROL,    // MTU, service discovery, CCCD subscribe, command responses, device info
-        TELEMETRY,  // Nav telemetry (and media_state) packets
-        ARTWORK     // Lowest priority: bounded chunked album artwork transfers
+        CONTROL,      // MTU, service discovery, CCCD subscribe, command responses, device info
+        TELEMETRY,    // Nav telemetry (and media_state) packets
+        NOTIFICATION, // Call alerts & message notifications (preempts ARTWORK without starving nav/control)
+        ARTWORK       // Lowest priority: bounded chunked album artwork transfers
     }
 
     data class QueuedOperation(
@@ -107,8 +108,8 @@ class BleGattOperationQueue(
 
         if (priority == Priority.CONTROL) {
             insertControlGroupWithPriorityLocked(queuedOps)
-        } else if (priority == Priority.TELEMETRY) {
-            insertTelemetryBeforeArtworkLocked(queuedOps)
+        } else if (priority == Priority.TELEMETRY || priority == Priority.NOTIFICATION) {
+            insertBeforeLowerPrioritiesLocked(priority, queuedOps)
         } else {
             queuedOps.forEach { queue.addLast(it) }
         }
@@ -173,7 +174,7 @@ class BleGattOperationQueue(
                 continue
             }
 
-            if (next.priority == Priority.TELEMETRY && next.groupId != null) {
+            if ((next.priority == Priority.TELEMETRY || next.priority == Priority.NOTIFICATION) && next.groupId != null) {
                 startedTelemetryGroupId = next.groupId
             }
 
@@ -245,18 +246,20 @@ class BleGattOperationQueue(
         queue.addAll(list)
     }
 
-    private fun insertTelemetryBeforeArtworkLocked(telemetryOps: List<QueuedOperation>) {
-        // Place navigation/media telemetry ahead of any unstarted queued ARTWORK operations
+    private fun insertBeforeLowerPrioritiesLocked(priority: Priority, ops: List<QueuedOperation>) {
+        // Place ahead of any unstarted lower-priority operations while preserving order within same/higher priority
         val list = queue.toMutableList()
         var insertIndex = 0
         for (i in list.indices) {
-            if (list[i].priority != Priority.ARTWORK) {
+            val existing = list[i]
+            val belongsToStartedGroup = existing.groupId != null && existing.groupId == startedTelemetryGroupId
+            if (existing.priority.ordinal <= priority.ordinal || belongsToStartedGroup) {
                 insertIndex = i + 1
             } else {
                 break
             }
         }
-        list.addAll(insertIndex, telemetryOps)
+        list.addAll(insertIndex, ops)
         queue.clear()
         queue.addAll(list)
     }

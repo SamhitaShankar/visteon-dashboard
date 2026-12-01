@@ -290,4 +290,68 @@ class VisteonMediaProtocolTest {
         val cleared = VisteonMediaState.unavailable(hasPermission = true)
         assertEquals(0L, cleared.computeCurrentPositionMs(anchorElapsedMs + 200_000L))
     }
+
+    @Test
+    fun `pending seek reconciliation prevents pre-seek jump and times out safely if unsupported`() {
+        val seekIssuedAt = 6_000_000L
+        val pending = PendingSeekState(
+            targetPositionMs = 90_000L,
+            issuedAtElapsedMs = seekIssuedAt,
+            tokenId = "tok-1",
+            trackKey = "com.spotify.music|Track|Album"
+        )
+
+        // 1. Stale controller snapshot 300ms later still at old 20_000ms must NOT overwrite pending seek 90_000ms
+        val staleHeld = VisteonMediaState.reconcilePlaybackAnchor(
+            pending = pending,
+            reportedPosMs = 20_300L,
+            reportedAnchorElapsedMs = seekIssuedAt + 300L,
+            mappedState = MediaPlaybackState.PLAYING,
+            currentTokenId = "tok-1",
+            currentTrackKey = "com.spotify.music|Track|Album",
+            nowElapsedRealtimeMs = seekIssuedAt + 300L
+        )
+        assertTrue(staleHeld.keepPendingSeek)
+        assertEquals(90_000L, staleHeld.positionMs)
+        assertEquals(seekIssuedAt, staleHeld.positionTimestampMs)
+
+        // 2. Player confirms position near 90_000ms -> clear pending seek and adopt real anchor
+        val confirmed = VisteonMediaState.reconcilePlaybackAnchor(
+            pending = pending,
+            reportedPosMs = 90_400L,
+            reportedAnchorElapsedMs = seekIssuedAt + 450L,
+            mappedState = MediaPlaybackState.PLAYING,
+            currentTokenId = "tok-1",
+            currentTrackKey = "com.spotify.music|Track|Album",
+            nowElapsedRealtimeMs = seekIssuedAt + 450L
+        )
+        assertFalse(confirmed.keepPendingSeek)
+        assertEquals(90_400L, confirmed.positionMs)
+
+        // 3. Timeout exceeded (rejected / unsupported seek) -> snap back cleanly to true player position
+        val timedOut = VisteonMediaState.reconcilePlaybackAnchor(
+            pending = pending,
+            reportedPosMs = 22_600L,
+            reportedAnchorElapsedMs = seekIssuedAt + 2600L,
+            mappedState = MediaPlaybackState.PLAYING,
+            currentTokenId = "tok-1",
+            currentTrackKey = "com.spotify.music|Track|Album",
+            nowElapsedRealtimeMs = seekIssuedAt + 2600L
+        )
+        assertFalse(timedOut.keepPendingSeek)
+        assertEquals(22_600L, timedOut.positionMs)
+
+        // 4. Track change immediately clears pending seek even before timeout
+        val trackChanged = VisteonMediaState.reconcilePlaybackAnchor(
+            pending = pending,
+            reportedPosMs = 1_000L,
+            reportedAnchorElapsedMs = seekIssuedAt + 200L,
+            mappedState = MediaPlaybackState.PLAYING,
+            currentTokenId = "tok-1",
+            currentTrackKey = "com.spotify.music|Next Track|Album",
+            nowElapsedRealtimeMs = seekIssuedAt + 200L
+        )
+        assertFalse(trackChanged.keepPendingSeek)
+        assertEquals(1_000L, trackChanged.positionMs)
+    }
 }

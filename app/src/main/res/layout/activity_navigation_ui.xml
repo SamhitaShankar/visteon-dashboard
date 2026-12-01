@@ -35,55 +35,44 @@
 
     <androidx.appcompat.widget.LinearLayoutCompat
         android:id="@+id/startRouteLayout"
-        android:layout_width="wrap_content"
+        android:layout_width="0dp"
         android:layout_height="wrap_content"
         android:layout_marginStart="8dp"
         android:layout_marginEnd="8dp"
         android:layout_marginBottom="8dp"
         android:background="@drawable/rounded_corners"
         android:backgroundTint="@color/colorPrimaryDark"
+        android:gravity="center_vertical"
         android:orientation="horizontal"
         android:padding="8dp"
         android:visibility="invisible"
         app:layout_constraintBottom_toBottomOf="parent"
         app:layout_constraintEnd_toEndOf="parent"
+        app:layout_constraintStart_toStartOf="parent"
         tools:visibility="visible">
 
         <androidx.appcompat.widget.SwitchCompat
             android:id="@+id/simulateRouteSwitch"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
+            android:paddingStart="4dp"
             android:text="@string/simulate_route"
             android:textColor="@color/white"
-            app:switchPadding="4dp" />
+            app:switchPadding="8dp" />
+
+        <Space
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1" />
 
         <Button
             android:id="@+id/startRouteButton"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_marginStart="8dp"
-            android:text="Start route"
-            app:layout_constraintBottom_toBottomOf="parent"
-            app:layout_constraintEnd_toEndOf="parent"
-            app:layout_constraintStart_toStartOf="parent" />
+            android:text="Start route" />
 
     </androidx.appcompat.widget.LinearLayoutCompat>
-
-
-    <com.google.android.material.floatingactionbutton.FloatingActionButton
-        android:id="@+id/clearPoints"
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:layout_marginStart="16dp"
-        android:layout_marginEnd="16dp"
-        android:layout_marginRight="16dp"
-        android:layout_marginBottom="16dp"
-        android:src="@drawable/ic_delete_black_24dp"
-        android:tint="@android:color/white"
-        android:visibility="gone"
-        app:backgroundTint="@color/red"
-        app:layout_constraintBottom_toBottomOf="parent"
-        app:layout_constraintStart_toStartOf="parent" />
 
     <!-- Visteon Photon Destination Search Overlay -->
     <androidx.cardview.widget.CardView
@@ -184,5 +173,14 @@
             </LinearLayout>
         </LinearLayout>
     </androidx.cardview.widget.CardView>
+
+    <!-- Hidden stub to satisfy ViewBinding in unmodified demo activities (GraphHopperNavigationActivity / NavigationUIActivity) -->
+    <View
+        android:id="@+id/clearPoints"
+        android:layout_width="0dp"
+        android:layout_height="0dp"
+        android:visibility="gone"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintTop_toTopOf="parent" />
 
 </androidx.constraintlayout.widget.ConstraintLayout>

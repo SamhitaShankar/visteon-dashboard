@@ -8,6 +8,7 @@ import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import kotlinx.coroutines.launch
+import org.maplibre.navigation.android.example.BuildConfig
 import org.maplibre.navigation.android.example.databinding.LayoutVisteonDiagnosticsOverlayBinding
 import org.maplibre.navigation.android.example.visteon.bridge.VisteonNavigationBridge
 import java.text.SimpleDateFormat
@@ -37,6 +38,13 @@ class VisteonDiagnosticsOverlay(
             toggleCollapse()
         }
 
+        binding.btnSimulateOffRoute.visibility = View.GONE
+        binding.btnSimulateOffRoute.setOnClickListener {
+            if (BuildConfig.DEBUG) {
+                VisteonNavigationBridge.triggerSimulatedOffRoute()
+            }
+        }
+
         // Dynamically align HUD 8-12dp below the navigation instruction banner
         alignBelowInstructionBanner(parent)
 
@@ -56,6 +64,9 @@ class VisteonDiagnosticsOverlay(
     }
 
     private fun updateUi(state: org.maplibre.navigation.android.example.visteon.model.VisteonNavigationState) {
+        val showSimulateOffRoute = BuildConfig.DEBUG && state.isNavigating && state.isSimulated
+        binding.btnSimulateOffRoute.visibility = if (showSimulateOffRoute) View.VISIBLE else View.GONE
+
         if (!state.isNavigating) {
             binding.tvStatus.text = "Status: IDLE"
             binding.tvDestination.text = "Destination: --"

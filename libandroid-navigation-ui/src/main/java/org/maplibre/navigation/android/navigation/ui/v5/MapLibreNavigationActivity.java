@@ -9,6 +9,7 @@ import androidx.appcompat.app.AppCompatActivity;
 
 import org.maplibre.navigation.android.navigation.ui.v5.listeners.NavigationCustomViewBinder;
 import org.maplibre.navigation.android.navigation.ui.v5.listeners.NavigationListener;
+import org.maplibre.navigation.android.navigation.ui.v5.listeners.RouteListener;
 import org.maplibre.navigation.core.models.DirectionsRoute;
 import org.maplibre.android.camera.CameraPosition;
 import org.maplibre.navigation.core.milestone.MilestoneEventListener;
@@ -26,6 +27,7 @@ public class MapLibreNavigationActivity extends AppCompatActivity implements OnN
   private static ProgressChangeListener customProgressChangeListener;
   private static MilestoneEventListener customMilestoneEventListener;
   private static NavigationListener customNavigationListener;
+  private static RouteListener customRouteListener;
 
   public static void setCustomProgressChangeListener(ProgressChangeListener listener) {
     customProgressChangeListener = listener;
@@ -39,10 +41,15 @@ public class MapLibreNavigationActivity extends AppCompatActivity implements OnN
     customNavigationListener = listener;
   }
 
+  public static void setCustomRouteListener(RouteListener listener) {
+    customRouteListener = listener;
+  }
+
   public static void clearCustomListeners() {
     customProgressChangeListener = null;
     customMilestoneEventListener = null;
     customNavigationListener = null;
+    customRouteListener = null;
   }
 
   private NavigationView navigationView;
@@ -57,10 +64,13 @@ public class MapLibreNavigationActivity extends AppCompatActivity implements OnN
     initialize();
 
     int containerId = getResources().getIdentifier("visteonDiagnosticsContainer", "id", getPackageName());
-    if (containerId != 0) {
-      android.view.ViewGroup diagnosticsContainer = findViewById(containerId);
-      if (diagnosticsContainer != null && customNavigationListener instanceof NavigationCustomViewBinder) {
-        ((NavigationCustomViewBinder) customNavigationListener).onBindCustomView(diagnosticsContainer, this);
+    if (customNavigationListener instanceof NavigationCustomViewBinder) {
+      ((NavigationCustomViewBinder) customNavigationListener).onAttachNavigationView(navigationView);
+      if (containerId != 0) {
+        android.view.ViewGroup diagnosticsContainer = findViewById(containerId);
+        if (diagnosticsContainer != null) {
+          ((NavigationCustomViewBinder) customNavigationListener).onBindCustomView(diagnosticsContainer, this);
+        }
       }
     }
   }
@@ -130,6 +140,9 @@ public class MapLibreNavigationActivity extends AppCompatActivity implements OnN
     }
     if (customMilestoneEventListener != null) {
       options.milestoneEventListener(customMilestoneEventListener);
+    }
+    if (customRouteListener != null) {
+      options.routeListener(customRouteListener);
     }
     extractRoute(options);
     extractConfiguration(options);

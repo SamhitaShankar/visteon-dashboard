@@ -91,6 +91,8 @@ dependencies {
 
     implementation(libs.androidx.lifecycle.viewmodel)
     implementation(libs.androidx.multidex)
+
+    testImplementation(libs.junit)
 }
 
 apply {

@@ -396,6 +396,29 @@ public class NavigationView extends CoordinatorLayout implements LifecycleOwner,
   }
 
   /**
+   * Updates the active route and navigation session without restarting the activity.
+   *
+   * @param directionsRoute the new route, e.g., following a Valhalla reroute event
+   */
+  public void updateRoute(DirectionsRoute directionsRoute) {
+    if (navigationViewModel != null) {
+      navigationViewModel.updateRoute(directionsRoute);
+    }
+  }
+
+  /**
+   * Simulates an off-route condition for testing or developer verification.
+   * Dispatches the offset location to the active navigation session to trigger the off-route pipeline.
+   *
+   * @param offsetLocation synthetic off-route location
+   */
+  public void simulateOffRoute(Location offsetLocation) {
+    if (navigationViewModel != null && navigationViewModel.retrieveNavigationLocation() != null) {
+      navigationViewModel.updateLocation(offsetLocation);
+    }
+  }
+
+  /**
    * Call this when the navigation session needs to end navigation without finishing the whole view
    *
    * @since 0.16.0

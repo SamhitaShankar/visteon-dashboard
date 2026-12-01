@@ -14,11 +14,6 @@ import com.google.android.material.snackbar.Snackbar
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import kotlinx.serialization.json.*
-import okhttp3.MediaType.Companion.toMediaType
-import okhttp3.OkHttpClient
-import okhttp3.Request
-import okhttp3.RequestBody.Companion.toRequestBody
 import org.maplibre.android.annotations.MarkerOptions
 import org.maplibre.android.camera.CameraPosition
 import org.maplibre.android.camera.CameraUpdateFactory
@@ -32,24 +27,21 @@ import org.maplibre.android.maps.OnMapReadyCallback
 import org.maplibre.android.maps.Style
 import org.maplibre.navigation.android.example.databinding.ActivityNavigationUiBinding
 import org.maplibre.navigation.android.example.visteon.bridge.VisteonNavigationBridge
+import org.maplibre.navigation.android.example.visteon.route.ValhallaRoutingService
 import org.maplibre.navigation.android.example.visteon.search.PhotonSearchService
 import org.maplibre.navigation.android.example.visteon.search.VisteonSearchAdapter
-import org.maplibre.navigation.android.example.visteon.search.VisteonSearchResult
 import org.maplibre.navigation.android.navigation.ui.v5.MapLibreNavigationActivity
 import org.maplibre.navigation.android.navigation.ui.v5.NavigationLauncher
 import org.maplibre.navigation.android.navigation.ui.v5.NavigationLauncherOptions
 import org.maplibre.navigation.android.navigation.ui.v5.route.NavigationMapRoute
-import org.maplibre.navigation.core.models.DirectionsResponse
 import org.maplibre.navigation.core.models.DirectionsRoute
-import org.maplibre.navigation.core.models.RouteOptions
-import org.maplibre.navigation.core.models.UnitType
 import org.maplibre.spatialk.geojson.Position
 import org.maplibre.spatialk.turf.measurement.distance
-import org.maplibre.spatialk.units.International.Meters
 import org.maplibre.spatialk.units.extensions.inMeters
 import timber.log.Timber
 import java.io.IOException
 import java.util.Locale
+import java.util.concurrent.atomic.AtomicLong
 
 class ValhallaNavigationActivity :
     AppCompatActivity(),
@@ -68,13 +60,21 @@ class ValhallaNavigationActivity :
 
     private var simulateRoute = false
 
-    // Visteon Photon Search
+    // Visteon Photon Search & Route Preview
     private val photonSearchService = PhotonSearchService()
     private lateinit var searchAdapter: VisteonSearchAdapter
     private var searchDebounceJob: Job? = null
     private var isProgrammaticTextChange = false
     private var selectedDestinationTitle: String = "Selected location"
     private var currentSearchRequestId = 0L
+    private val routeGenerationId = AtomicLong(0L)
+    private val previewRoutingService: ValhallaRoutingService by lazy {
+        ValhallaRoutingService(
+            valhallaUrl = getString(R.string.valhalla_url),
+            language = language,
+            userAgent = "MapLibre Android Navigation SDK Demo App"
+        )
+    }
 
     @SuppressLint("MissingPermission")
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -111,11 +111,14 @@ class ValhallaNavigationActivity :
                     simulateRoute,
                     selectedDestinationTitle,
                     destLat,
-                    destLon
+                    destLon,
+                    getString(R.string.valhalla_url),
+                    language
                 )
                 MapLibreNavigationActivity.setCustomProgressChangeListener(VisteonNavigationBridge)
                 MapLibreNavigationActivity.setCustomMilestoneEventListener(VisteonNavigationBridge)
                 MapLibreNavigationActivity.setCustomNavigationListener(VisteonNavigationBridge)
+                MapLibreNavigationActivity.setCustomRouteListener(VisteonNavigationBridge)
                 NavigationLauncher.startNavigation(this@ValhallaNavigationActivity, options)
             }
         }
@@ -124,22 +127,36 @@ class ValhallaNavigationActivity :
             simulateRoute = checked
         }
 
-        binding.clearPoints.setOnClickListener {
-            if (::mapLibreMap.isInitialized) {
-                mapLibreMap.markers.forEach {
-                    mapLibreMap.removeMarker(it)
-                }
-            }
-            destination = null
-            it.visibility = View.GONE
-            binding.startRouteLayout.visibility = View.GONE
-            binding.etSearchQuery.setText("")
-            hideSearchResults()
-
-            navigationMapRoute?.removeRoute()
-        }
-
         setupDestinationSearch()
+    }
+
+    private fun cancelPendingRouteCalculation() {
+        routeGenerationId.incrementAndGet()
+        previewRoutingService.cancelActiveRequest()
+    }
+
+    private fun clearDestinationSelection() {
+        currentSearchRequestId++
+        searchDebounceJob?.cancel()
+        photonSearchService.cancelActiveSearch()
+        cancelPendingRouteCalculation()
+
+        if (::mapLibreMap.isInitialized) {
+            mapLibreMap.markers.forEach { mapLibreMap.removeMarker(it) }
+        }
+        destination = null
+        route = null
+        selectedDestinationTitle = "Selected location"
+        binding.startRouteLayout.visibility = View.GONE
+
+        isProgrammaticTextChange = true
+        binding.etSearchQuery.setText("")
+        isProgrammaticTextChange = false
+        binding.ivClearSearch.visibility = View.GONE
+        binding.tvSearchStatus.visibility = View.GONE
+        hideSearchResults()
+
+        navigationMapRoute?.removeRoute()
     }
 
     override fun onMapReady(mapLibreMap: MapLibreMap) {
@@ -186,14 +203,21 @@ class ValhallaNavigationActivity :
         isProgrammaticTextChange = true
         binding.etSearchQuery.setText(selectedDestinationTitle)
         isProgrammaticTextChange = false
+        binding.ivClearSearch.visibility = View.VISIBLE
         selectDestinationLocation(point, selectedDestinationTitle)
         return true
     }
 
     private fun selectDestinationLocation(point: LatLng, title: String) {
         selectedDestinationTitle = title
+        currentSearchRequestId++
         searchDebounceJob?.cancel()
         photonSearchService.cancelActiveSearch()
+        cancelPendingRouteCalculation()
+
+        route = null
+        navigationMapRoute?.removeRoute()
+        binding.startRouteLayout.visibility = View.GONE
 
         if (::mapLibreMap.isInitialized) {
             mapLibreMap.markers.forEach { mapLibreMap.removeMarker(it) }
@@ -202,7 +226,7 @@ class ValhallaNavigationActivity :
         }
 
         destination = Position(longitude = point.longitude, latitude = point.latitude, altitude = point.altitude)
-        binding.clearPoints.visibility = View.VISIBLE
+        binding.ivClearSearch.visibility = View.VISIBLE
         hideSearchResults()
         hideSoftKeyboard()
         calculateRoute()
@@ -231,10 +255,7 @@ class ValhallaNavigationActivity :
         }
 
         binding.ivClearSearch.setOnClickListener {
-            isProgrammaticTextChange = true
-            binding.etSearchQuery.setText("")
-            isProgrammaticTextChange = false
-            hideSearchResults()
+            clearDestinationSelection()
         }
 
         binding.etSearchQuery.setOnEditorActionListener { _, actionId, _ ->
@@ -362,128 +383,50 @@ class ValhallaNavigationActivity :
     }
 
     private fun calculateRoute() {
+        cancelPendingRouteCalculation()
         binding.startRouteLayout.visibility = View.GONE
         val userLocation = mapLibreMap.locationComponent.lastKnownLocation
-        val destination = destination
+        val currentDestination = destination
         if (userLocation == null) {
             Timber.d("calculateRoute: User location is null, therefore, origin can't be set.")
             return
         }
 
-        if (destination == null) {
+        if (currentDestination == null) {
             Timber.d("calculateRoute: destination is null, therefore, destination can't be set.")
             return
         }
 
         val origin = Position(longitude = userLocation.longitude, latitude = userLocation.latitude, userLocation.altitude)
-        if (distance(origin, destination).inMeters < 50) {
+        if (distance(origin, currentDestination).inMeters < 50) {
             Timber.d("calculateRoute: distance < 50 m")
-            binding.startRouteButton.visibility = View.GONE
+            binding.startRouteLayout.visibility = View.GONE
             return
         }
 
-        // The full Valhalla API is documented here:
-        // https://valhalla.github.io/valhalla/api/turn-by-turn/api-reference/
+        val requestGen = routeGenerationId.incrementAndGet()
+        Timber.d("calculateRoute enqueued (gen=%d) origin=%s dest=%s", requestGen, origin, currentDestination)
 
-        // It would be better if there was a proper ValhallaService which uses retrofit to
-        // generate the API call similar to the DirectionsService for the Mapbox API:
-        // https://github.com/mapbox/mapbox-java/blob/main/services-directions/src/main/java/com/mapbox/api/directions/v5/DirectionsService.java
-        // That would allow us to skip adding fake attributes further down as well.
-        // But this is the first step to show how the newly added banner_instructions
-        // and voice_instructions of Valhalla can be used to generate directions directly:
-        val requestBodyJson = buildJsonObject {
-            put("format", "osrm")
-            put("costing", "auto")
-            put("banner_instructions", true)
-            put("voice_instructions", true)
-            put("language", language)
-            putJsonObject("directions_options") {
-                put("units", "kilometers")
-            }
-            putJsonObject("costing_options") {
-                putJsonObject("auto") {
-                    put("top_speed", 130)
-                }
-            }
-            putJsonArray("locations") {
-                addJsonObject {
-                    put("lon", origin.longitude)
-                    put("lat", origin.latitude)
-                    put("type", "break")
-                }
-                addJsonObject {
-                    put("lon", destination.longitude)
-                    put("lat", destination.latitude)
-                    put("type", "break")
-                }
-            }
-        }.toString()
-        val client = OkHttpClient()
-
-        // Create request object. Requires valhalla_url to be set in developer-config.xml
-        // Don't use the following server in production, it is for demonstration purposes only:
-        // <string name="valhalla_url" translatable="false">https://valhalla1.openstreetmap.de/route</string>
-        val request = Request.Builder()
-            .header("User-Agent", "MapLibre Android Navigation SDK Demo App")
-            .url(getString(R.string.valhalla_url))
-            .post(requestBodyJson.toRequestBody("application/json; charset=utf-8".toMediaType()))
-            .build()
-
-        Timber.d("calculateRoute enqueued requestBodyJson: %s", requestBodyJson)
-        client.newCall(request).enqueue(object : okhttp3.Callback {
-
-            override fun onFailure(call: okhttp3.Call, e: IOException) {
-                Timber.e(e, "calculateRoute Failed to get route from ValhallaRouting")
-            }
-
-            override fun onResponse(call: okhttp3.Call, response: okhttp3.Response) {
-                response.use {
-                    if (response.isSuccessful) {
-                        Timber.e(
-                            "calculateRoute to ValhallaRouting successful with status code: %s",
-                            response.code
-                        )
-                        val responseBodyJson = response.body!!.string()
-                        Timber.d(
-                            "calculateRoute ValhallaRouting responseBodyJson: %s",
-                            responseBodyJson
-                        )
-                        val maplibreResponse = DirectionsResponse.fromJson(responseBodyJson);
-                        this@ValhallaNavigationActivity.route = maplibreResponse.routes
-                            .first()
-                            .copy(
-                                routeOptions = RouteOptions(
-                                    // These dummy route options are not not used to create directions,
-                                    // but currently they are necessary to start the navigation
-                                    // and to use the voice instructions.
-                                    // Again, this isn't ideal, but it is a requirement of the framework.
-                                    baseUrl = "https://valhalla.routing",
-                                    profile = "valhalla",
-                                    user = "valhalla",
-                                    accessToken = "valhalla",
-                                    voiceInstructions = true,
-                                    bannerInstructions = true,
-                                    voiceUnits = UnitType.METRIC,
-                                    language = language,
-                                    coordinates = listOf(origin, destination),
-                                    requestUuid = "0000-0000-0000-0000"
-                                )
-                            )
-
-                        runOnUiThread {
-                            navigationMapRoute?.addRoutes(maplibreResponse.routes)
-                            binding.startRouteLayout.visibility = View.VISIBLE
-                        }
-                    } else {
-                        Timber.e(
-                            "calculateRoute Request to Valhalla failed with status code: %s: %s",
-                            response.code,
-                            response.body
-                        )
+        previewRoutingService.requestRoute(
+            origin = origin,
+            destination = currentDestination,
+            onSuccess = { computedRoute ->
+                runOnUiThread {
+                    // Reject stale responses if destination was cleared or changed while in-flight.
+                    if (isFinishing || isDestroyed || requestGen != routeGenerationId.get() || destination != currentDestination) {
+                        Timber.d("calculateRoute: Discarding stale route response (gen=%d, current=%d)", requestGen, routeGenerationId.get())
+                        return@runOnUiThread
                     }
+                    this@ValhallaNavigationActivity.route = computedRoute
+                    navigationMapRoute?.addRoutes(listOf(computedRoute))
+                    binding.startRouteButton.visibility = View.VISIBLE
+                    binding.startRouteLayout.visibility = View.VISIBLE
                 }
+            },
+            onError = { error ->
+                Timber.e(error, "calculateRoute Failed to get route from ValhallaRouting (gen=%d)", requestGen)
             }
-        })
+        )
     }
 
     override fun onResume() {
@@ -515,6 +458,7 @@ class ValhallaNavigationActivity :
         super.onDestroy()
         searchDebounceJob?.cancel()
         photonSearchService.cancelActiveSearch()
+        cancelPendingRouteCalculation()
         if (::mapLibreMap.isInitialized) {
             mapLibreMap.removeOnMapClickListener(this)
         }

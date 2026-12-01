@@ -7,10 +7,14 @@ import androidx.lifecycle.LifecycleOwner
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import org.maplibre.navigation.android.example.BuildConfig
 import org.maplibre.navigation.android.example.visteon.model.VisteonNavigationState
 import org.maplibre.navigation.android.example.visteon.ui.VisteonDiagnosticsOverlay
+import org.maplibre.navigation.android.example.visteon.route.ValhallaRoutingService
+import org.maplibre.navigation.android.navigation.ui.v5.NavigationView
 import org.maplibre.navigation.android.navigation.ui.v5.listeners.NavigationCustomViewBinder
 import org.maplibre.navigation.android.navigation.ui.v5.listeners.NavigationListener
+import org.maplibre.navigation.android.navigation.ui.v5.listeners.RouteListener
 import org.maplibre.navigation.android.navigation.ui.v5.utils.DistanceFormatter
 import org.maplibre.navigation.android.navigation.ui.v5.utils.time.TimeFormatter
 import org.maplibre.navigation.core.location.Location
@@ -18,18 +22,22 @@ import org.maplibre.navigation.core.milestone.BannerInstructionMilestone
 import org.maplibre.navigation.core.milestone.Milestone
 import org.maplibre.navigation.core.milestone.MilestoneEventListener
 import org.maplibre.navigation.core.models.BannerInstructions
+import org.maplibre.navigation.core.models.DirectionsRoute
 import org.maplibre.navigation.core.models.UnitType
 import org.maplibre.navigation.core.navigation.MapLibreNavigationOptions
 import org.maplibre.navigation.core.routeprogress.ProgressChangeListener
 import org.maplibre.navigation.core.routeprogress.RouteProgress
 import org.maplibre.navigation.core.utils.RouteUtils
+import org.maplibre.geojson.Point
+import org.maplibre.spatialk.geojson.Position
+import timber.log.Timber
 import java.util.Calendar
 
 /**
  * Singleton navigation data bridge connecting MapLibre navigation callbacks
  * directly to a reactive StateFlow<VisteonNavigationState>.
  */
-object VisteonNavigationBridge : ProgressChangeListener, MilestoneEventListener, NavigationListener, NavigationCustomViewBinder {
+object VisteonNavigationBridge : ProgressChangeListener, MilestoneEventListener, NavigationListener, RouteListener, NavigationCustomViewBinder {
 
     private val _navigationState = MutableStateFlow(VisteonNavigationState.IDLE)
     val navigationState: StateFlow<VisteonNavigationState> = _navigationState.asStateFlow()
@@ -40,10 +48,19 @@ object VisteonNavigationBridge : ProgressChangeListener, MilestoneEventListener,
     private var lastBannerInstructions: BannerInstructions? = null
     private var appContext: Context? = null
 
+    // Attached active NavigationView reference
+    private var activeNavigationView: NavigationView? = null
+
     // Destination Telemetry
     private var currentDestinationName: String? = null
     private var currentDestinationLat: Double? = null
     private var currentDestinationLon: Double? = null
+
+    // Valhalla Rerouting
+    private var routingService: ValhallaRoutingService? = null
+    private var isReroutingInFlight: Boolean = false
+    private var lastRerouteTimeMs: Long = 0L
+    private var lastKnownLocation: Location? = null
 
     /**
      * Prepares the bridge before navigation starts.
@@ -53,13 +70,25 @@ object VisteonNavigationBridge : ProgressChangeListener, MilestoneEventListener,
         isSimulated: Boolean,
         destinationName: String? = null,
         destinationLat: Double? = null,
-        destinationLon: Double? = null
+        destinationLon: Double? = null,
+        valhallaUrl: String? = null,
+        language: String? = null
     ) {
         this.appContext = context.applicationContext
         this.isSimulating = isSimulated
         this.currentDestinationName = destinationName
         this.currentDestinationLat = destinationLat
         this.currentDestinationLon = destinationLon
+        this.isReroutingInFlight = false
+        this.lastRerouteTimeMs = 0L
+
+        if (valhallaUrl != null) {
+            this.routingService = ValhallaRoutingService(
+                valhallaUrl = valhallaUrl,
+                language = language ?: "en"
+            )
+        }
+
         this.distanceFormatter = DistanceFormatter(
             context.applicationContext,
             null,
@@ -81,10 +110,15 @@ object VisteonNavigationBridge : ProgressChangeListener, MilestoneEventListener,
      * Resets the bridge state to IDLE.
      */
     fun resetSession() {
+        routingService?.cancelActiveRequest()
+        routingService = null
+        isReroutingInFlight = false
+        activeNavigationView = null
         lastBannerInstructions = null
         currentDestinationName = null
         currentDestinationLat = null
         currentDestinationLon = null
+        lastKnownLocation = null
         _navigationState.value = VisteonNavigationState.IDLE
     }
 
@@ -105,6 +139,105 @@ object VisteonNavigationBridge : ProgressChangeListener, MilestoneEventListener,
 
     override fun onBindCustomView(container: ViewGroup, lifecycleOwner: LifecycleOwner) {
         VisteonDiagnosticsOverlay(container, lifecycleOwner)
+    }
+
+    override fun onAttachNavigationView(navigationView: NavigationView) {
+        this.activeNavigationView = navigationView
+    }
+
+    // RouteListener implementation for automatic Valhalla rerouting
+    override fun allowRerouteFrom(offRoutePoint: Point?): Boolean {
+        // Return false to prevent MapLibre's default Mapbox router from crashing on synthetic options.
+        // We handle rerouting directly via Valhalla.
+        if (offRoutePoint != null) {
+            triggerValhallaReroute(offRoutePoint.latitude(), offRoutePoint.longitude())
+        } else {
+            val loc = lastKnownLocation
+            if (loc != null) {
+                triggerValhallaReroute(loc.latitude, loc.longitude)
+            }
+        }
+        return false
+    }
+
+    override fun onOffRoute(offRoutePoint: Point?) {
+        Timber.d("VisteonNavigationBridge onOffRoute: %s", offRoutePoint)
+    }
+
+    override fun onRerouteAlong(directionsRoute: DirectionsRoute?) {
+        Timber.d("VisteonNavigationBridge onRerouteAlong")
+    }
+
+    override fun onFailedReroute(errorMessage: String?) {
+        Timber.e("VisteonNavigationBridge onFailedReroute: %s", errorMessage)
+    }
+
+    override fun onArrival() {
+        Timber.d("VisteonNavigationBridge onArrival")
+    }
+
+    fun triggerSimulatedOffRoute() {
+        if (!BuildConfig.DEBUG || !isSimulating || !_navigationState.value.isNavigating) {
+            Timber.w(
+                "Simulated off-route ignored (debug=%s, isSimulating=%s, isNavigating=%s)",
+                BuildConfig.DEBUG,
+                isSimulating,
+                _navigationState.value.isNavigating
+            )
+            return
+        }
+        val loc = lastKnownLocation ?: return
+        val navView = activeNavigationView ?: return
+
+        // Create an offset location ~150 meters away to trigger an off-route condition
+        val offsetLat = loc.latitude + 0.0015
+        val offsetLon = loc.longitude + 0.0015
+        val simulatedOffRouteLocation = loc.copy(
+            latitude = offsetLat,
+            longitude = offsetLon
+        )
+
+        navView.simulateOffRoute(simulatedOffRouteLocation)
+        // Also trigger the Valhalla reroute pipeline directly to ensure testability
+        triggerValhallaReroute(offsetLat, offsetLon)
+    }
+
+    private fun triggerValhallaReroute(originLat: Double, originLon: Double) {
+        val destLat = currentDestinationLat ?: return
+        val destLon = currentDestinationLon ?: return
+        val service = routingService ?: return
+        val navView = activeNavigationView ?: return
+
+        val now = System.currentTimeMillis()
+        // Rate limit rerouting requests: cooldown of at least 3 seconds
+        if (isReroutingInFlight || (now - lastRerouteTimeMs) < 3000L) {
+            Timber.d("Valhalla reroute throttled or already in-flight")
+            return
+        }
+
+        isReroutingInFlight = true
+        lastRerouteTimeMs = now
+
+        val origin = Position(longitude = originLon, latitude = originLat)
+        val destination = Position(longitude = destLon, latitude = destLat)
+
+        Timber.i("Triggering Valhalla reroute from ($originLat, $originLon) to ($destLat, $destLon)")
+
+        service.requestRoute(
+            origin = origin,
+            destination = destination,
+            onSuccess = { newRoute ->
+                isReroutingInFlight = false
+                Timber.i("Valhalla reroute succeeded. Updating active navigation route.")
+                navView.post {
+                    navView.updateRoute(newRoute)
+                }
+            },
+            onError = { error ->
+                isReroutingInFlight = false
+                Timber.e(error, "Valhalla reroute failed. Preserving existing route.")
+            }
+        )
     }
 
     override fun onMilestoneEvent(
@@ -134,6 +267,7 @@ object VisteonNavigationBridge : ProgressChangeListener, MilestoneEventListener,
     }
 
     override fun onProgressChange(location: Location, routeProgress: RouteProgress) {
+        this.lastKnownLocation = location
         val legProgress = routeProgress.currentLegProgress
         val currentStep = legProgress.currentStep
         val stepDistanceRemaining = legProgress.stepDistanceRemaining

@@ -1,8 +1,11 @@
 package org.maplibre.navigation.android.example.visteon.ui
 
+import android.content.Context
+import android.content.ContextWrapper
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
+import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.lifecycleScope
@@ -10,6 +13,7 @@ import androidx.lifecycle.repeatOnLifecycle
 import kotlinx.coroutines.launch
 import org.maplibre.navigation.android.example.BuildConfig
 import org.maplibre.navigation.android.example.databinding.LayoutVisteonDiagnosticsOverlayBinding
+import org.maplibre.navigation.android.example.visteon.ble.VisteonBleDiagnosticsDialogFragment
 import org.maplibre.navigation.android.example.visteon.bridge.VisteonNavigationBridge
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -45,6 +49,13 @@ class VisteonDiagnosticsOverlay(
             }
         }
 
+        binding.btnOpenBleDiagnostics.visibility = if (BuildConfig.DEBUG) View.VISIBLE else View.GONE
+        binding.btnOpenBleDiagnostics.setOnClickListener {
+            if (BuildConfig.DEBUG) {
+                openInPlaceBleDiagnostics(parent.context, lifecycleOwner)
+            }
+        }
+
         // Dynamically align HUD 8-12dp below the navigation instruction banner
         alignBelowInstructionBanner(parent)
 
@@ -55,6 +66,24 @@ class VisteonDiagnosticsOverlay(
                 }
             }
         }
+    }
+
+    private fun openInPlaceBleDiagnostics(context: Context, lifecycleOwner: LifecycleOwner) {
+        val activity = (lifecycleOwner as? FragmentActivity) ?: findFragmentActivity(context) ?: return
+        val fm = activity.supportFragmentManager
+        if (fm.isStateSaved) return
+        if (fm.findFragmentByTag(VisteonBleDiagnosticsDialogFragment.TAG) == null) {
+            VisteonBleDiagnosticsDialogFragment().show(fm, VisteonBleDiagnosticsDialogFragment.TAG)
+        }
+    }
+
+    private fun findFragmentActivity(context: Context): FragmentActivity? {
+        var current: Context? = context
+        while (current is ContextWrapper) {
+            if (current is FragmentActivity) return current
+            current = current.baseContext
+        }
+        return current as? FragmentActivity
     }
 
     private fun toggleCollapse() {

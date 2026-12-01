@@ -1,6 +1,8 @@
 package org.maplibre.navigation.android.example.visteon.bridge
 
 import android.content.Context
+import android.os.Handler
+import android.os.Looper
 import android.text.format.DateFormat
 import android.view.ViewGroup
 import androidx.lifecycle.LifecycleOwner
@@ -31,7 +33,17 @@ import org.maplibre.navigation.core.utils.RouteUtils
 import org.maplibre.geojson.Point
 import org.maplibre.spatialk.geojson.Position
 import timber.log.Timber
+import java.lang.ref.WeakReference
 import java.util.Calendar
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+
+data class NavCommandExecutionResult(
+    val success: Boolean,
+    val code: String,
+    val message: String
+)
 
 /**
  * Singleton navigation data bridge connecting MapLibre navigation callbacks
@@ -48,8 +60,9 @@ object VisteonNavigationBridge : ProgressChangeListener, MilestoneEventListener,
     private var lastBannerInstructions: BannerInstructions? = null
     private var appContext: Context? = null
 
-    // Attached active NavigationView reference
-    private var activeNavigationView: NavigationView? = null
+    // Weak reference to active NavigationView so no Activity/View context leaks outlive the session
+    @Volatile
+    private var activeNavigationViewRef: WeakReference<NavigationView>? = null
 
     // Destination Telemetry
     private var currentDestinationName: String? = null
@@ -113,13 +126,16 @@ object VisteonNavigationBridge : ProgressChangeListener, MilestoneEventListener,
         routingService?.cancelActiveRequest()
         routingService = null
         isReroutingInFlight = false
-        activeNavigationView = null
+        activeNavigationViewRef?.clear()
+        activeNavigationViewRef = null
         lastBannerInstructions = null
         currentDestinationName = null
         currentDestinationLat = null
         currentDestinationLon = null
         lastKnownLocation = null
-        _navigationState.value = VisteonNavigationState.IDLE
+        _navigationState.value = VisteonNavigationState.IDLE.copy(
+            timestampMs = System.currentTimeMillis()
+        )
     }
 
     override fun onNavigationRunning() {
@@ -142,7 +158,98 @@ object VisteonNavigationBridge : ProgressChangeListener, MilestoneEventListener,
     }
 
     override fun onAttachNavigationView(navigationView: NavigationView) {
-        this.activeNavigationView = navigationView
+        this.activeNavigationViewRef = WeakReference(navigationView)
+    }
+
+    /**
+     * Executes MUTE_NAV / UNMUTE_NAV on the active NavigationView if navigation is running.
+     */
+    fun requestMuteChange(muted: Boolean): NavCommandExecutionResult {
+        if (!_navigationState.value.isNavigating) {
+            return NavCommandExecutionResult(
+                success = false,
+                code = "INVALID_STATE",
+                message = "Cannot change mute state when navigation is inactive"
+            )
+        }
+        val navView = activeNavigationViewRef?.get()
+            ?: return NavCommandExecutionResult(
+                success = false,
+                code = "INVALID_STATE",
+                message = "No active NavigationView attached"
+            )
+
+        val verifiedMuted = executeOnMainThread(navView) { view ->
+            val applied = view.setVoiceMuted(muted)
+            applied && (view.isVoiceMuted() == muted)
+        }
+        return if (verifiedMuted) {
+            NavCommandExecutionResult(
+                success = true,
+                code = "OK",
+                message = if (muted) "Navigation voice muted (verified)" else "Navigation voice unmuted (verified)"
+            )
+        } else {
+            NavCommandExecutionResult(
+                success = false,
+                code = "INVALID_STATE",
+                message = "Navigation engine is not actively running"
+            )
+        }
+    }
+
+    /**
+     * Executes STOP_NAV on the active NavigationView if navigation is running.
+     */
+    fun requestStopNavigation(): NavCommandExecutionResult {
+        if (!_navigationState.value.isNavigating) {
+            return NavCommandExecutionResult(
+                success = false,
+                code = "INVALID_STATE",
+                message = "Cannot stop navigation when no session is active"
+            )
+        }
+        val navView = activeNavigationViewRef?.get()
+            ?: return NavCommandExecutionResult(
+                success = false,
+                code = "INVALID_STATE",
+                message = "No active NavigationView attached"
+            )
+
+        val executed = executeOnMainThread(navView) { it.cancelActiveNavigation() }
+        return if (executed) {
+            NavCommandExecutionResult(
+                success = true,
+                code = "OK",
+                message = "Navigation stopped"
+            )
+        } else {
+            NavCommandExecutionResult(
+                success = false,
+                code = "INVALID_STATE",
+                message = "Navigation engine could not be stopped"
+            )
+        }
+    }
+
+    private fun executeOnMainThread(navView: NavigationView, action: (NavigationView) -> Boolean): Boolean {
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            return action(navView)
+        }
+        val result = AtomicBoolean(false)
+        val latch = CountDownLatch(1)
+        Handler(Looper.getMainLooper()).post {
+            try {
+                result.set(action(navView))
+            } finally {
+                latch.countDown()
+            }
+        }
+        if (!latch.await(1500L, TimeUnit.MILLISECONDS)) {
+            Timber.w("Timed out awaiting main thread execution for NavigationView command")
+            return false
+        }
+        return result.get()
     }
 
     // RouteListener implementation for automatic Valhalla rerouting
@@ -187,7 +294,7 @@ object VisteonNavigationBridge : ProgressChangeListener, MilestoneEventListener,
             return
         }
         val loc = lastKnownLocation ?: return
-        val navView = activeNavigationView ?: return
+        val navView = activeNavigationViewRef?.get() ?: return
 
         // Create an offset location ~150 meters away to trigger an off-route condition
         val offsetLat = loc.latitude + 0.0015
@@ -206,7 +313,7 @@ object VisteonNavigationBridge : ProgressChangeListener, MilestoneEventListener,
         val destLat = currentDestinationLat ?: return
         val destLon = currentDestinationLon ?: return
         val service = routingService ?: return
-        val navView = activeNavigationView ?: return
+        val navView = activeNavigationViewRef?.get() ?: return
 
         val now = System.currentTimeMillis()
         // Rate limit rerouting requests: cooldown of at least 3 seconds

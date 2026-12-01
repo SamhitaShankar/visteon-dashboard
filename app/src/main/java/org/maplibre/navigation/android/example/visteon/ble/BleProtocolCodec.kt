@@ -1,0 +1,368 @@
+package org.maplibre.navigation.android.example.visteon.ble
+
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
+import org.maplibre.navigation.android.example.visteon.model.VisteonNavigationState
+import kotlin.math.ceil
+
+/**
+ * Encodes/decodes versioned UTF-8 JSON payloads and converts [VisteonNavigationState]
+ * without altering raw metric units or fabricating missing nullable fields.
+ */
+object BleProtocolCodec {
+
+    val json = Json {
+        encodeDefaults = true
+        explicitNulls = true
+        ignoreUnknownKeys = true
+    }
+
+    fun toNavTelemetryPayload(state: VisteonNavigationState): BleNavTelemetryPayload {
+        return BleNavTelemetryPayload(
+            isNavigating = state.isNavigating,
+            isSimulated = state.isSimulated,
+            destinationName = state.destinationName,
+            destinationLatitude = state.destinationLatitude,
+            destinationLongitude = state.destinationLongitude,
+            maneuverType = state.maneuverTypeRaw ?: state.maneuverType?.text,
+            maneuverModifier = state.maneuverModifierRaw ?: state.maneuverModifier?.text,
+            currentStreetName = state.upcomingStreetName,
+            instructionText = state.instructionText,
+            stepDistanceRemainingMeters = state.stepDistanceRemainingMeters,
+            formattedStepDistance = state.formattedStepDistance,
+            routeDistanceRemainingMeters = state.routeDistanceRemainingMeters,
+            formattedRouteDistance = state.formattedRouteDistance,
+            routeDurationRemainingSeconds = state.routeDurationRemainingSeconds,
+            formattedRouteDuration = state.formattedRouteDuration,
+            estimatedArrivalTimestampMs = state.estimatedArrivalTimestampMs,
+            formattedEta = state.formattedEstimatedArrivalTime,
+            currentLatitude = state.currentLatitude,
+            currentLongitude = state.currentLongitude,
+            currentBearing = state.currentBearing,
+            currentSpeedKmh = state.currentSpeedKmh,
+            timestampMs = state.timestampMs
+        )
+    }
+
+    /**
+     * Fingerprint excluding volatile timestampMs so identical telemetry states are coalesced.
+     */
+    fun changeSignature(state: VisteonNavigationState): String {
+        val roundedStep = state.stepDistanceRemainingMeters?.let { Math.round(it * 10.0) }
+        val roundedRoute = state.routeDistanceRemainingMeters?.let { Math.round(it) }
+        val roundedDur = state.routeDurationRemainingSeconds?.let { Math.round(it) }
+        return listOf(
+            state.isNavigating,
+            state.isSimulated,
+            state.destinationName,
+            state.maneuverTypeRaw ?: state.maneuverType?.text,
+            state.maneuverModifierRaw ?: state.maneuverModifier?.text,
+            state.upcomingStreetName,
+            state.instructionText,
+            roundedStep,
+            roundedRoute,
+            roundedDur,
+            state.formattedEstimatedArrivalTime,
+            state.currentLatitude?.let { Math.round(it * 100000.0) },
+            state.currentLongitude?.let { Math.round(it * 100000.0) },
+            state.currentBearing?.let { Math.round(it) },
+            state.currentSpeedKmh?.let { Math.round(it * 10f) }
+        ).joinToString("|")
+    }
+
+    fun encodeNavStateEnvelope(messageId: Int, state: VisteonNavigationState): ByteArray {
+        val envelope = BleNavEnvelope(
+            version = VisteonBleConstants.PROTOCOL_VERSION,
+            messageId = messageId,
+            type = BleMessageType.NAV_STATE,
+            payload = toNavTelemetryPayload(state)
+        )
+        return encodeBoundedJson(json.encodeToString(envelope))
+    }
+
+    fun encodeCommandEnvelope(messageId: Int, command: String, args: Map<String, String> = emptyMap()): ByteArray {
+        val envelope = BleCommandEnvelope(
+            version = VisteonBleConstants.PROTOCOL_VERSION,
+            messageId = messageId,
+            type = BleMessageType.COMMAND,
+            payload = BleCommandPayload(command = command, args = args)
+        )
+        return encodeBoundedJson(json.encodeToString(envelope))
+    }
+
+    fun encodeCommandResultEnvelope(messageId: Int, result: BleCommandResultPayload): ByteArray {
+        val envelope = BleCommandResultEnvelope(
+            version = VisteonBleConstants.PROTOCOL_VERSION,
+            messageId = messageId,
+            type = BleMessageType.COMMAND_RESULT,
+            payload = result
+        )
+        return encodeBoundedJson(json.encodeToString(envelope))
+    }
+
+    fun decodeHeader(bytes: ByteArray): Result<BleGenericHeader> {
+        if (bytes.isEmpty() || bytes.size > VisteonBleConstants.MAX_MESSAGE_BYTES) {
+            return Result.failure(IllegalArgumentException("Payload size out of bounds: ${bytes.size}"))
+        }
+        return runCatching {
+            val header = json.decodeFromString<BleGenericHeader>(bytes.decodeToString())
+            require(header.version == VisteonBleConstants.PROTOCOL_VERSION) {
+                "Unsupported protocol version: ${header.version}"
+            }
+            require(header.messageId > 0) {
+                "Invalid messageId: ${header.messageId}"
+            }
+            require(header.type.isNotBlank()) {
+                "Blank message type"
+            }
+            header
+        }
+    }
+
+    fun decodeCommandEnvelope(bytes: ByteArray): Result<BleCommandEnvelope> {
+        return runCatching {
+            val header = decodeHeader(bytes).getOrThrow()
+            require(header.type == BleMessageType.COMMAND) {
+                "Expected type '${BleMessageType.COMMAND}', got '${header.type}'"
+            }
+            json.decodeFromString<BleCommandEnvelope>(bytes.decodeToString())
+        }
+    }
+
+    fun decodeCommandResultEnvelope(bytes: ByteArray): Result<BleCommandResultEnvelope> {
+        return runCatching {
+            val header = decodeHeader(bytes).getOrThrow()
+            require(header.type == BleMessageType.COMMAND_RESULT) {
+                "Expected type '${BleMessageType.COMMAND_RESULT}', got '${header.type}'"
+            }
+            json.decodeFromString<BleCommandResultEnvelope>(bytes.decodeToString())
+        }
+    }
+
+    fun decodeDeviceInfo(bytes: ByteArray): Result<BleDeviceInfoPayload> {
+        if (bytes.isEmpty() || bytes.size > VisteonBleConstants.MAX_MESSAGE_BYTES) {
+            return Result.failure(IllegalArgumentException("DeviceInfo size out of bounds: ${bytes.size}"))
+        }
+        return runCatching {
+            val text = bytes.decodeToString()
+            if (text.contains("\"t\"") && text.contains("\"dev_info\"")) {
+                json.decodeFromString<BleDeviceInfoEnvelope>(text).payload
+            } else {
+                json.decodeFromString<BleDeviceInfoPayload>(text)
+            }
+        }
+    }
+
+    private fun encodeBoundedJson(jsonText: String): ByteArray {
+        val bytes = jsonText.encodeToByteArray()
+        require(bytes.size <= VisteonBleConstants.MAX_MESSAGE_BYTES) {
+            "Serialized BLE message (${bytes.size} B) exceeds max ${VisteonBleConstants.MAX_MESSAGE_BYTES} B"
+        }
+        return bytes
+    }
+}
+
+/**
+ * Fragments UTF-8 payloads into 6-byte binary-framed BLE packets fitted to the negotiated ATT payload.
+ */
+object BlePacketFramer {
+
+    fun computeAttPayloadSize(negotiatedMtu: Int): Int {
+        val clampedMtu = negotiatedMtu.coerceAtLeast(VisteonBleConstants.DEFAULT_MTU)
+        return (clampedMtu - VisteonBleConstants.ATT_OVERHEAD_BYTES)
+            .coerceIn(VisteonBleConstants.MIN_ATT_PAYLOAD_BYTES, VisteonBleConstants.MAX_ATT_PAYLOAD_BYTES)
+    }
+
+    fun fragment(
+        messageId: Int,
+        payload: ByteArray,
+        attPayloadSize: Int = VisteonBleConstants.MIN_ATT_PAYLOAD_BYTES
+    ): List<ByteArray> {
+        require(messageId in 1..0xFFFF) { "messageId must be uint16 1..65535, got $messageId" }
+        require(payload.isNotEmpty() && payload.size <= VisteonBleConstants.MAX_MESSAGE_BYTES) {
+            "Payload size ${payload.size} out of bounds (1..${VisteonBleConstants.MAX_MESSAGE_BYTES})"
+        }
+        val effectiveAtt = attPayloadSize.coerceIn(
+            VisteonBleConstants.MIN_ATT_PAYLOAD_BYTES,
+            VisteonBleConstants.MAX_ATT_PAYLOAD_BYTES
+        )
+        val maxChunkData = effectiveAtt - VisteonBleConstants.FRAME_HEADER_BYTES
+        require(maxChunkData > 0) { "ATT payload size too small for header" }
+
+        val chunkCount = ceil(payload.size.toDouble() / maxChunkData).toInt()
+        require(chunkCount in 1..VisteonBleConstants.MAX_CHUNKS) {
+            "Chunk count $chunkCount exceeds limit ${VisteonBleConstants.MAX_CHUNKS}"
+        }
+
+        val packets = ArrayList<ByteArray>(chunkCount)
+        var offset = 0
+        for (chunkIndex in 0 until chunkCount) {
+            val end = minOf(offset + maxChunkData, payload.size)
+            val sliceLen = end - offset
+            var flags = 0
+            if (chunkIndex == 0) flags = flags or VisteonBleConstants.FRAME_FLAG_START
+            if (chunkIndex == chunkCount - 1) flags = flags or VisteonBleConstants.FRAME_FLAG_END
+
+            val packet = ByteArray(VisteonBleConstants.FRAME_HEADER_BYTES + sliceLen)
+            packet[0] = VisteonBleConstants.PROTOCOL_VERSION.toByte()
+            packet[1] = ((messageId ushr 8) and 0xFF).toByte()
+            packet[2] = (messageId and 0xFF).toByte()
+            packet[3] = chunkIndex.toByte()
+            packet[4] = chunkCount.toByte()
+            packet[5] = flags.toByte()
+            payload.copyInto(packet, destinationOffset = VisteonBleConstants.FRAME_HEADER_BYTES, startIndex = offset, endIndex = end)
+            packets.add(packet)
+            offset = end
+        }
+        return packets
+    }
+}
+
+/**
+ * Bounded, timeout-guarded packet reassembler supporting out-of-bounds, incomplete,
+ * malformed, and duplicate/stale frame rejection.
+ */
+class BlePacketReassembler(
+    private val clockMs: () -> Long = { System.currentTimeMillis() }
+) {
+    sealed class ReassemblyResult {
+        data class Complete(val messageId: Int, val payload: ByteArray) : ReassemblyResult()
+        object Pending : ReassemblyResult()
+        data class Rejected(val reason: String) : ReassemblyResult()
+    }
+
+    private class PendingMessage(
+        val chunkCount: Int,
+        val createdAtMs: Long,
+        val chunks: Array<ByteArray?> = arrayOfNulls(chunkCount)
+    ) {
+        var receivedCount: Int = 0
+        var totalBytes: Int = 0
+    }
+
+    private val pending = LinkedHashMap<Int, PendingMessage>()
+    private val completedIds = ArrayDeque<Int>()
+
+    @Synchronized
+    fun onPacketReceived(packet: ByteArray): ReassemblyResult {
+        val now = clockMs()
+        pruneExpired(now)
+
+        if (packet.size <= VisteonBleConstants.FRAME_HEADER_BYTES) {
+            return ReassemblyResult.Rejected("Packet too short (${packet.size} B)")
+        }
+
+        val version = packet[0].toInt() and 0xFF
+        if (version != VisteonBleConstants.PROTOCOL_VERSION) {
+            return ReassemblyResult.Rejected("Unsupported frame version $version")
+        }
+
+        val messageId = ((packet[1].toInt() and 0xFF) shl 8) or (packet[2].toInt() and 0xFF)
+        if (messageId == 0) {
+            return ReassemblyResult.Rejected("Invalid messageId=0")
+        }
+
+        val chunkIndex = packet[3].toInt() and 0xFF
+        val chunkCount = packet[4].toInt() and 0xFF
+        val flags = packet[5].toInt() and 0xFF
+
+        if (chunkCount == 0 || chunkCount > VisteonBleConstants.MAX_CHUNKS) {
+            return ReassemblyResult.Rejected("Invalid chunkCount=$chunkCount")
+        }
+        if (chunkIndex >= chunkCount) {
+            return ReassemblyResult.Rejected("chunkIndex $chunkIndex >= chunkCount $chunkCount")
+        }
+
+        val expectStart = chunkIndex == 0
+        val expectEnd = chunkIndex == chunkCount - 1
+        val hasStart = (flags and VisteonBleConstants.FRAME_FLAG_START) != 0
+        val hasEnd = (flags and VisteonBleConstants.FRAME_FLAG_END) != 0
+        if (expectStart != hasStart || expectEnd != hasEnd) {
+            return ReassemblyResult.Rejected("Frame boundary flags mismatch at idx=$chunkIndex/$chunkCount")
+        }
+
+        if (completedIds.contains(messageId)) {
+            return ReassemblyResult.Rejected("Duplicate/stale messageId=$messageId")
+        }
+
+        val slice = packet.copyOfRange(VisteonBleConstants.FRAME_HEADER_BYTES, packet.size)
+        if (slice.isEmpty() || slice.size > VisteonBleConstants.MAX_MESSAGE_BYTES) {
+            return ReassemblyResult.Rejected("Invalid fragment size ${slice.size}")
+        }
+
+        // Fast-path single packet message
+        if (chunkCount == 1) {
+            recordCompleted(messageId)
+            return ReassemblyResult.Complete(messageId, slice)
+        }
+
+        val existing = pending[messageId]
+        val entry = if (existing == null) {
+            if (pending.size >= VisteonBleConstants.MAX_INFLIGHT_ASSEMBLIES) {
+                val oldestKey = pending.keys.firstOrNull()
+                if (oldestKey != null) {
+                    pending.remove(oldestKey)
+                }
+            }
+            PendingMessage(chunkCount = chunkCount, createdAtMs = now).also { pending[messageId] = it }
+        } else {
+            if (existing.chunkCount != chunkCount) {
+                pending.remove(messageId)
+                return ReassemblyResult.Rejected("Conflicting chunkCount for msg=$messageId")
+            }
+            existing
+        }
+
+        if (entry.chunks[chunkIndex] != null) {
+            return ReassemblyResult.Rejected("Duplicate chunk index=$chunkIndex for msg=$messageId")
+        }
+
+        val projectedSize = entry.totalBytes + slice.size
+        if (projectedSize > VisteonBleConstants.MAX_MESSAGE_BYTES) {
+            pending.remove(messageId)
+            return ReassemblyResult.Rejected("Reassembled message exceeds max ${VisteonBleConstants.MAX_MESSAGE_BYTES} B")
+        }
+
+        entry.chunks[chunkIndex] = slice
+        entry.receivedCount++
+        entry.totalBytes = projectedSize
+
+        if (entry.receivedCount < entry.chunkCount) {
+            return ReassemblyResult.Pending
+        }
+
+        pending.remove(messageId)
+        val combined = ByteArray(entry.totalBytes)
+        var cursor = 0
+        for (chunk in entry.chunks) {
+            val data = chunk ?: return ReassemblyResult.Rejected("Missing chunk during assembly for msg=$messageId")
+            data.copyInto(combined, destinationOffset = cursor)
+            cursor += data.size
+        }
+        recordCompleted(messageId)
+        return ReassemblyResult.Complete(messageId, combined)
+    }
+
+    @Synchronized
+    fun reset() {
+        pending.clear()
+        completedIds.clear()
+    }
+
+    private fun pruneExpired(nowMs: Long) {
+        val iterator = pending.entries.iterator()
+        while (iterator.hasNext()) {
+            val entry = iterator.next()
+            if (nowMs - entry.value.createdAtMs > VisteonBleConstants.REASSEMBLY_TIMEOUT_MS) {
+                iterator.remove()
+            }
+        }
+    }
+
+    private fun recordCompleted(messageId: Int) {
+        completedIds.addLast(messageId)
+        while (completedIds.size > VisteonBleConstants.DUPLICATE_MSG_WINDOW) {
+            completedIds.removeFirst()
+        }
+    }
+}

@@ -4,6 +4,7 @@ import android.app.Application;
 
 import org.maplibre.android.BuildConfig;
 import org.maplibre.android.MapLibre;
+import org.maplibre.navigation.android.example.visteon.ble.VisteonBleManager;
 
 import timber.log.Timber;
 
@@ -18,6 +19,7 @@ public class NavigationApplication extends Application {
     }
 
     MapLibre.getInstance(getApplicationContext());
+    VisteonBleManager.INSTANCE.init(this);
   }
 
 }

@@ -15,6 +15,7 @@ import androidx.recyclerview.widget.RecyclerView;
 
 import org.maplibre.android.location.permissions.PermissionsListener;
 import org.maplibre.android.location.permissions.PermissionsManager;
+import org.maplibre.navigation.android.example.visteon.ble.VisteonBleDiagnosticsActivity;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -47,6 +48,11 @@ public class MainActivity extends AppCompatActivity implements PermissionsListen
             getString(R.string.title_valhalla_navigation),
             getString(R.string.description_vallhalla_navigation),
             ValhallaNavigationActivity.class
+        ));
+        list.add(new SampleItem(
+            getString(R.string.title_visteon_ble_diagnostics),
+            getString(R.string.description_visteon_ble_diagnostics),
+            VisteonBleDiagnosticsActivity.class
         ));
         list.add(new SampleItem(
                 getString(R.string.title_graphhopper_navigation),

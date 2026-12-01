@@ -84,6 +84,19 @@ public class SoundButton extends ConstraintLayout implements NavigationButton {
     return isMuted ? unmute() : mute();
   }
 
+  /**
+   * Explicitly sets muted state if it differs from the current state.
+   *
+   * @param muted true to mute, false to unmute
+   * @return resulting muted state
+   */
+  public boolean setMuted(boolean muted) {
+    if (this.isMuted == muted) {
+      return this.isMuted;
+    }
+    return toggleMute();
+  }
+
   @Override
   protected void onFinishInflate() {
     super.onFinishInflate();

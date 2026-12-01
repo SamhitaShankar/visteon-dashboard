@@ -429,6 +429,47 @@ public class NavigationView extends CoordinatorLayout implements LifecycleOwner,
   }
 
   /**
+   * Explicitly sets voice guidance mute state when navigation is running.
+   *
+   * @param muted true to mute voice instructions, false to unmute
+   * @return true if navigation was running and mute state was applied
+   */
+  @UiThread
+  public boolean setVoiceMuted(boolean muted) {
+    if (navigationViewModel == null || !navigationViewModel.isRunning()) {
+      return false;
+    }
+    navigationViewModel.setMuted(muted);
+    if (instructionView != null && instructionView.retrieveSoundButton() instanceof SoundButton) {
+      ((SoundButton) instructionView.retrieveSoundButton()).setMuted(muted);
+    }
+    return true;
+  }
+
+  /**
+   * Returns current voice guidance mute state from the running navigation session.
+   */
+  public boolean isVoiceMuted() {
+    return navigationViewModel != null && navigationViewModel.isMuted();
+  }
+
+  /**
+   * Cancels the active turn-by-turn navigation session and finishes the UI flow cleanly.
+   *
+   * @return true if navigation was active and cancel was dispatched
+   */
+  @UiThread
+  public boolean cancelActiveNavigation() {
+    if (navigationViewModel == null || !navigationViewModel.isRunning() || navigationViewEventDispatcher == null) {
+      return false;
+    }
+    navigationPresenter.onNavigationStopped();
+    navigationViewModel.stopNavigation();
+    navigationViewEventDispatcher.onCancelNavigation();
+    return true;
+  }
+
+  /**
    * Should be called after {@link NavigationView#onCreate(Bundle)}.
    * <p>
    * This method adds the {@link OnNavigationReadyCallback},

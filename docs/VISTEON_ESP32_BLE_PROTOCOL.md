@@ -1,0 +1,152 @@
+# Visteon ESP32 BLE GATT Protocol Specification (v1)
+
+**Architecture:** Android Phone = BLE Central / GATT Client | ESP32 DevKit (3.5" SPI TFT) = BLE Peripheral / GATT Server  
+**Protocol Version (`v`):** `1`  
+**Character Encoding:** UTF-8 JSON payloads inside binary-framed BLE GATT packets  
+
+---
+
+## 1. GATT Service & Characteristics
+
+| Entity | UUID | Role / Direction | Properties | Notes |
+|---|---|---|---|---|
+| **Visteon Cluster Service** | `7a540001-5649-5354-454f-4e424c450001` | Primary Service | — | Advertised/discovered custom 128-bit UUID |
+| **Telemetry Write** | `7a540002-5649-5354-454f-4e424c450001` | Phone → ESP32 | `WRITE` (preferred) / `WRITE_NO_RESPONSE` fallback | Framed `nav_state` (and future `media_state` / `call_state`) writes |
+| **Command Notify** | `7a540003-5649-5354-454f-4e424c450001` | ESP32 → Phone | `NOTIFY` + CCCD (`00002902-0000-1000-8000-00805f9b34fb`) | Framed `cmd` notifications from ESP32 UI controls |
+| **Command Result Write** | `7a540004-5649-5354-454f-4e424c450001` | Phone → ESP32 | `WRITE` | Framed `cmd_res` acknowledgements & errors |
+| **Device Info & Capabilities** | `7a540005-5649-5354-454f-4e424c450001` | ESP32 → Phone | `READ` | Static/cached UTF-8 `dev_info` JSON (raw or framed) |
+
+---
+
+## 2. MTU, Packet Framing, & Byte Ordering
+
+- **Default BLE MTU:** `23` bytes (`ATT_PAYLOAD_SIZE = 20` bytes after 3-byte ATT header).
+- **Target Requested MTU:** `247` bytes (`ATT_PAYLOAD_SIZE = 244` bytes). Both sides MUST operate correctly at `ATT_PAYLOAD_SIZE = 20` if MTU negotiation fails or is capped by hardware.
+- **Max Logical Message Size:** `1024` UTF-8 bytes (`MAX_MESSAGE_BYTES = 1024`).
+- **Max Chunks Per Message:** `128` (`MAX_CHUNKS = 128`). At default `MTU = 23`, each packet carries `20 - 6 = 14` payload bytes (`ceil(1024 / 14) = 74 <= 128`).
+- **Reassembly Limits:** Max `4` concurrent incomplete assemblies; assembly timeout = `5000 ms`; duplicate cache window = `64` message IDs.
+
+### Binary Frame Header (6 bytes, Network / Big-Endian Byte Order)
+
+| Offset | Size | Type | Field | Constraints |
+|---|---|---|---|---|
+| `0` | 1 | `uint8` | `protoVersion` | Must equal `1` |
+| `1..2` | 2 | `uint16` BE | `messageId` | Big-Endian `(hi << 8) \| lo`, range `1..65535` |
+| `3` | 1 | `uint8` | `chunkIndex` | `0 .. (chunkCount - 1)` |
+| `4` | 1 | `uint8` | `chunkCount` | `1 .. 128` |
+| `5` | 1 | `uint8` | `flags` | Bit `0` (`0x01`) = `START` (`chunkIndex == 0`), Bit `1` (`0x02`) = `END` (`chunkIndex == chunkCount - 1`) |
+| `6..N` | `1..attPayload-6` | bytes | `fragment` | Slice of UTF-8 JSON payload |
+
+---
+
+## 3. UTF-8 JSON Message Envelope
+
+Every complete reassembled message is a JSON object:
+
+```json
+{
+  "v": 1,
+  "id": 42,
+  "t": "nav_state",
+  "p": { ... }
+}
+```
+
+### Message Types (`"t"`)
+
+- `"nav_state"` — Active/idle turn-by-turn telemetry snapshot (Phone → ESP32).
+- `"cmd"` — Request from ESP32 to Phone (ESP32 → Phone).
+- `"cmd_res"` — Response to `"cmd"` (Phone → ESP32).
+- `"dev_info"` — ESP32 device capabilities (ESP32 → Phone).
+- Reserved for future phases (schema reserved, ignored/unsupported in Day 3): `"media_state"`, `"call_state"`, `"media_cmd"`, `"call_cmd"`.
+
+---
+
+## 4. Payload Schemas & Units
+
+### 4.1 `"nav_state"` Payload (`p`)
+
+Raw metric units are preserved (`null` when unavailable; never fabricated).
+
+| Key | JSON Type | Unit / Value | Notes |
+|---|---|---|---|
+| `act` | `boolean` | flag | `true` during active navigation, `false` when idle/ended |
+| `sim` | `boolean` | flag | `true` for simulated route, `false` for live GPS |
+| `dst` | `string \| null` | text | Selected destination label |
+| `dlat` | `number \| null` | degrees | Destination WGS84 latitude |
+| `dlon` | `number \| null` | degrees | Destination WGS84 longitude |
+| `mt` | `string \| null` | string | Maneuver type (e.g., `"turn"`, `"roundabout"`, `"arrive"`) |
+| `mm` | `string \| null` | string | Maneuver modifier (e.g., `"left"`, `"slight right"`) |
+| `rd` | `string \| null` | text | Current / upcoming street name |
+| `ins` | `string \| null` | text | Upcoming instruction text |
+| `sdist_m` | `number \| null` | **meters** | Raw remaining distance to next maneuver |
+| `sdist_txt` | `string \| null` | text | Pre-formatted maneuver distance |
+| `rdist_m` | `number \| null` | **meters** | Raw remaining route distance |
+| `rdist_txt` | `string \| null` | text | Pre-formatted remaining route distance |
+| `rdur_s` | `number \| null` | **seconds** | Raw remaining duration |
+| `rdur_txt` | `string \| null` | text | Pre-formatted remaining duration |
+| `eta_ms` | `number \| null` | epoch ms | Estimated arrival Unix timestamp (UTC ms) |
+| `eta_txt` | `string \| null` | text | Pre-formatted local ETA string |
+| `lat` | `number \| null` | degrees | Vehicle latitude |
+| `lon` | `number \| null` | degrees | Vehicle longitude |
+| `brg` | `number \| null` | degrees | Vehicle bearing (`0..360`) |
+| `spd_kmh` | `number \| null` | **km/h** | Vehicle speed |
+| `ts_ms` | `number` | epoch ms | Snapshot generation timestamp |
+
+### 4.2 `"cmd"` Payload (`p`) & `"cmd_res"` Acknowledgement
+
+**Request (`"t": "cmd"`):**
+```json
+{
+  "v": 1,
+  "id": 1001,
+  "t": "cmd",
+  "p": {
+    "cmd": "PING",
+    "args": {}
+  }
+}
+```
+
+**Supported Commands:**
+- `PING` → Returns `ok: true, code: "OK", msg: "pong"`, `data: {"proto_v": "1", "nav_active": "true|false"}`.
+- `GET_NAV` → Returns `ok: true, code: "OK"`, plus serialized `"nav"` payload and triggers immediate telemetry refresh when connected.
+- `MUTE_NAV` → Mutes active navigation voice guidance. Returns `OK` only if actually executed; `INVALID_STATE` if not navigating.
+- `UNMUTE_NAV` → Unmutes active navigation voice guidance. Returns `OK` only if executed; `INVALID_STATE` if not navigating.
+- `STOP_NAV` → Cancels active turn-by-turn navigation. Returns `OK` only if executed; `INVALID_STATE` if not navigating.
+
+**Reserved Future Commands (return `ok: false, code: "UNSUPPORTED_COMMAND"`):**
+`MEDIA_PLAY`, `MEDIA_PAUSE`, `MEDIA_NEXT`, `MEDIA_PREV`, `CALL_ANSWER`, `CALL_DECLINE`, `CALL_END`.
+
+**Response (`"t": "cmd_res"`):**
+```json
+{
+  "v": 1,
+  "id": 7,
+  "t": "cmd_res",
+  "p": {
+    "req_id": 1001,
+    "cmd": "PING",
+    "ok": true,
+    "code": "OK",
+    "msg": "pong",
+    "nav": null,
+    "data": { "proto_v": "1", "nav_active": "false" }
+  }
+}
+```
+
+Status codes: `"OK"`, `"INVALID_STATE"`, `"UNSUPPORTED_COMMAND"`, `"UNKNOWN_COMMAND"`, `"DUPLICATE_COMMAND"`, `"UNAUTHORIZED"`, `"MALFORMED_REQUEST"`.
+
+---
+
+## 5. Security & Reliability Requirements
+
+1. **User-Authorized Pairing/Association:** Android rejects incoming commands (`UNAUTHORIZED`) unless received from an active user-authorized peripheral address stored in `AuthorizedDeviceStore` (or explicit local debug loopback test runner). No MAC addresses are hardcoded.
+2. **Duplicate & Stale Protection:**
+   - Binary frame IDs already completed in the recent `64`-ID window are dropped cleanly.
+   - Command request IDs (`id`) already processed in the active session return `DUPLICATE_COMMAND` without re-executing side effects.
+3. **Bounded Buffers & Throttling:**
+   - Outgoing telemetry writes coalesce latest `VisteonNavigationState` and enforce `250 ms` minimum send interval + content change detection.
+   - Initial snapshot sent immediately upon connection readiness; inactive snapshot sent when navigation ends.
+   - Serialized GATT operation queue capped at `32` operations; stale queued telemetry writes are dropped if congested.

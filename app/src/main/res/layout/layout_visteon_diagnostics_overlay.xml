@@ -156,9 +156,30 @@
                 android:gravity="center"
                 android:insetTop="0dp"
                 android:insetBottom="0dp"
+                android:maxLines="1"
                 android:paddingHorizontal="12dp"
                 android:paddingVertical="8dp"
                 android:text="[TEST] SIMULATE OFF-ROUTE"
+                android:textColor="#FFFFFF"
+                android:textSize="11sp"
+                android:visibility="gone" />
+
+            <!-- Debug-Only Shortcut to In-Place BLE Diagnostics Overlay -->
+            <Button
+                android:id="@+id/btnOpenBleDiagnostics"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="6dp"
+                android:minHeight="48dp"
+                android:backgroundTint="#1565C0"
+                android:fontFamily="monospace"
+                android:gravity="center"
+                android:insetTop="0dp"
+                android:insetBottom="0dp"
+                android:maxLines="1"
+                android:paddingHorizontal="12dp"
+                android:paddingVertical="8dp"
+                android:text="[DEBUG] BLE DIAGNOSTICS"
                 android:textColor="#FFFFFF"
                 android:textSize="11sp"
                 android:visibility="gone" />

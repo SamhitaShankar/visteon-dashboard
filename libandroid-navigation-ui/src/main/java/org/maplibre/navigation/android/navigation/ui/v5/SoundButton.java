@@ -1,10 +1,12 @@
 package org.maplibre.navigation.android.navigation.ui.v5;
 
 import android.content.Context;
+import android.content.res.ColorStateList;
 import android.graphics.drawable.Drawable;
 import androidx.constraintlayout.widget.ConstraintLayout;
 import com.google.android.material.floatingactionbutton.FloatingActionButton;
 import androidx.core.graphics.drawable.DrawableCompat;
+import androidx.core.widget.ImageViewCompat;
 import android.util.AttributeSet;
 import android.view.animation.AccelerateInterpolator;
 import android.view.animation.AlphaAnimation;
@@ -123,6 +125,7 @@ public class SoundButton extends ConstraintLayout implements NavigationButton {
    */
   void soundFabOff() {
     soundFab.setImageResource(R.drawable.ic_sound_off);
+    applySoundFabTint();
   }
 
   private void setupOnClickListeners() {
@@ -157,6 +160,15 @@ public class SoundButton extends ConstraintLayout implements NavigationButton {
         R.attr.navigationViewPrimary);
       DrawableCompat.setTint(soundChipBackground, navigationViewPrimaryColor);
     }
+    applySoundFabTint();
+  }
+
+  private void applySoundFabTint() {
+    if (soundFab == null) {
+      return;
+    }
+    int secondaryColor = ThemeSwitcher.retrieveThemeColor(getContext(), R.attr.navigationViewSecondary);
+    ImageViewCompat.setImageTintList(soundFab, ColorStateList.valueOf(secondaryColor));
   }
 
   /**
@@ -228,5 +240,6 @@ public class SoundButton extends ConstraintLayout implements NavigationButton {
    */
   private void soundFabOn() {
     soundFab.setImageResource(R.drawable.ic_sound_on);
+    applySoundFabTint();
   }
 }

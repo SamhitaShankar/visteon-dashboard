@@ -97,7 +97,8 @@ class NotificationExtractor(
         }
 
         val isCall = isReliablyIncomingCall(raw, category)
-        if (!isCall && !isAppMessagesEnabled(category, prefs)) {
+        val isMissedCall = !isCall && category == SupportedAppCategory.PHONE_CALL && isMissedCallNotification(raw)
+        if (!isCall && !isMissedCall && !isAppMessagesEnabled(category, prefs)) {
             return ExtractionOutcome.Filtered("App messages disabled by user preference: ${category.name}")
         }
         if (isCall && (category == SupportedAppCategory.WHATSAPP || category == SupportedAppCategory.INSTAGRAM) &&
@@ -105,33 +106,41 @@ class NotificationExtractor(
         ) {
             return ExtractionOutcome.Filtered("Internet call alerts disabled by user preference")
         }
-        if (category == SupportedAppCategory.PHONE_CALL && !isCall) {
-            // Do not surface non-call carrier/voicemail/promo alerts from dialer unless structured call
+        if (category == SupportedAppCategory.PHONE_CALL && !isCall && !isMissedCall) {
+            // Do not surface non-call carrier/voicemail/promo alerts from dialer unless structured call or missed call
             return ExtractionOutcome.Filtered("Dialer notification is not an active/incoming call")
         }
 
         // 4. Extract structured fields cleanly without fabricating missing details
-        val sender = extractSender(raw, isCall)
+        val sender = extractSender(raw, isCall || isMissedCall)
         val groupName = extractGroupName(raw, sender)
-        val preview = if (isCall) {
+        val preview = if (isCall || isMissedCall) {
             extractCallPreview(raw, category)
         } else {
             extractMessagePreview(raw)
         }
 
-        if (!isCall && sender.isNullOrBlank() && preview.isNullOrBlank()) {
+        if (!isCall && !isMissedCall && sender.isNullOrBlank() && preview.isNullOrBlank()) {
             return ExtractionOutcome.Filtered("Empty notification content")
         }
 
         // Filter obvious WhatsApp/SMS checking/sync placeholders ("Checking for new messages", etc.)
-        if (!isCall && raw.isOngoing && isBackgroundSyncPlaceholder(raw.title, raw.text)) {
+        if (!isCall && !isMissedCall && raw.isOngoing && isBackgroundSyncPlaceholder(raw.title, raw.text)) {
             return ExtractionOutcome.Filtered("Background sync placeholder filtered")
         }
 
         val keyHash = shortHash(raw.systemKey)
-        val eventType = if (isCall) NotificationEventType.CALL_ALERT else NotificationEventType.MESSAGE
+        val eventType = when {
+            isCall -> NotificationEventType.CALL_ALERT
+            isMissedCall -> NotificationEventType.CALL_UPDATE
+            else -> NotificationEventType.MESSAGE
+        }
         val prio = if (isCall) NotificationPriority.HIGH_CALL else NotificationPriority.NORMAL_MESSAGE
-        val callState = if (isCall) resolveCallState(raw) else null
+        val callState = when {
+            isCall -> resolveCallState(raw)
+            isMissedCall -> "MISSED"
+            else -> null
+        }
 
         // 5. Deduplicate identical repeated posts within bounded window
         val sig = "$keyHash|${category.name}|${eventType.name}|${sender.orEmpty()}|${preview.orEmpty()}|${callState.orEmpty()}"
@@ -148,11 +157,16 @@ class NotificationExtractor(
             prefs.normalized().popupDurationSec * 1000L
         }
         val eventId = "${shortHash("${raw.systemKey}|${raw.postTimeMs}")}-${eventSeq.getAndIncrement()}"
+        val friendlyAppName = NotificationPresentationHelper.resolveFriendlyAppName(
+            category = category,
+            packageName = raw.packageName,
+            resolvedPmLabel = raw.appLabel
+        )
         val rawEvent = VisteonNotificationEvent(
             eventId = eventId,
             systemKeyHash = keyHash,
             packageName = raw.packageName,
-            appName = raw.appLabel.ifBlank { category.displayName },
+            appName = friendlyAppName,
             appCategory = category,
             eventType = eventType,
             priority = prio,
@@ -233,11 +247,21 @@ class NotificationExtractor(
         }
     }
 
+    private fun isMissedCallNotification(raw: RawNotificationSnapshot): Boolean {
+        if (raw.category?.lowercase() == "missed_call") return true
+        if (raw.isOngoing) return false
+        return listOfNotNull(raw.title, raw.text).any {
+            it.contains("missed call", ignoreCase = true)
+        }
+    }
+
     private fun resolveCallState(raw: RawNotificationSnapshot): String {
         val lowerActions = raw.actionTitles.map { it.lowercase() }
         val hasAccept = lowerActions.any { it == "answer" || it == "accept" }
         val hasDecline = lowerActions.any { it == "decline" || it == "reject" }
-        val hasHangup = lowerActions.any { it.contains("hang up") || it == "end call" }
+        val hasHangup = lowerActions.any {
+            it.contains("hang up") || it.contains("hangup") || it == "end call" || it == "disconnect"
+        }
         return when {
             hasAccept || (hasDecline && raw.hasFullScreenIntent) -> "RINGING"
             hasHangup -> "ONGOING"
@@ -311,6 +335,7 @@ class NotificationExtractor(
         private val FALLBACK_SMS_PACKAGES = setOf(
             "com.google.android.apps.messaging",
             "com.samsung.android.messaging",
+            "com.android.messaging",
             "com.android.mms"
         )
         private val KNOWN_DIALER_PACKAGES = setOf(

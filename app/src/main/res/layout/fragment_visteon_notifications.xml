@@ -1,0 +1,221 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@color/visteon_bg_primary"
+    android:orientation="vertical"
+    android:padding="16dp">
+
+    <!-- Header -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="44dp"
+        android:gravity="center_vertical"
+        android:orientation="horizontal">
+
+        <TextView
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:text="Notifications"
+            android:textColor="@color/visteon_text_primary"
+            android:textSize="22sp"
+            android:textStyle="bold" />
+
+        <ImageButton
+            android:id="@+id/btnNotifOpenDevOrSettings"
+            android:layout_width="40dp"
+            android:layout_height="40dp"
+            android:background="?attr/selectableItemBackgroundBorderless"
+            android:contentDescription="Notification settings"
+            android:padding="8dp"
+            android:src="@drawable/ic_visteon_settings"
+            app:tint="@color/visteon_text_secondary" />
+    </LinearLayout>
+
+    <!-- All / Messages / Calls Segmented Filter -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="40dp"
+        android:layout_marginTop="10dp"
+        android:background="@drawable/bg_visteon_card"
+        android:orientation="horizontal"
+        android:padding="4dp">
+
+        <TextView
+            android:id="@+id/tabNotifFilterAll"
+            android:layout_width="0dp"
+            android:layout_height="match_parent"
+            android:layout_weight="1"
+            android:background="@drawable/bg_bottom_nav_selected"
+            android:gravity="center"
+            android:text="All"
+            android:textColor="@color/white"
+            android:textSize="13sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/tabNotifFilterMessages"
+            android:layout_width="0dp"
+            android:layout_height="match_parent"
+            android:layout_weight="1"
+            android:gravity="center"
+            android:text="Messages"
+            android:textColor="@color/visteon_text_secondary"
+            android:textSize="13sp" />
+
+        <TextView
+            android:id="@+id/tabNotifFilterCalls"
+            android:layout_width="0dp"
+            android:layout_height="match_parent"
+            android:layout_weight="1"
+            android:gravity="center"
+            android:text="Calls"
+            android:textColor="@color/visteon_text_secondary"
+            android:textSize="13sp" />
+    </LinearLayout>
+
+    <!-- Notification Access Needed Banner -->
+    <LinearLayout
+        android:id="@+id/cardNotifTabAccessRequired"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="12dp"
+        android:background="@drawable/bg_visteon_card"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:padding="12dp"
+        android:visibility="gone">
+
+        <TextView
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:text="Notification Access is disabled. Enable it to mirror SMS, WhatsApp, Instagram &amp; calls."
+            android:textColor="@color/visteon_text_primary"
+            android:textSize="12sp" />
+
+        <Button
+            android:id="@+id/btnNotifTabGrantAccess"
+            android:layout_width="wrap_content"
+            android:layout_height="36dp"
+            android:layout_marginStart="8dp"
+            android:backgroundTint="@color/visteon_accent_purple"
+            android:minWidth="0dp"
+            android:paddingHorizontal="12dp"
+            android:text="Grant"
+            android:textAllCaps="false"
+            android:textColor="@color/white"
+            android:textSize="12sp" />
+    </LinearLayout>
+
+    <!-- Current Active Call / Alert Banner with Dashboard-Only Hide Control -->
+    <LinearLayout
+        android:id="@+id/cardNotifActivePopup"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="12dp"
+        android:background="@drawable/bg_visteon_card"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:padding="14dp"
+        android:visibility="gone">
+
+        <ImageView
+            android:id="@+id/ivNotifActiveBannerIcon"
+            android:layout_width="42dp"
+            android:layout_height="42dp"
+            android:background="@drawable/bg_visteon_circle_purple"
+            android:padding="10dp"
+            android:src="@drawable/ic_visteon_call"
+            app:tint="@color/white" />
+
+        <LinearLayout
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="12dp"
+            android:layout_marginEnd="8dp"
+            android:layout_weight="1"
+            android:orientation="vertical">
+
+            <TextView
+                android:id="@+id/tvNotifActiveBannerTitle"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:ellipsize="end"
+                android:maxLines="1"
+                android:textColor="@color/visteon_text_primary"
+                android:textSize="14sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/tvNotifActiveBannerBody"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="2dp"
+                android:ellipsize="end"
+                android:maxLines="2"
+                android:textColor="@color/visteon_text_secondary"
+                android:textSize="13sp" />
+
+            <TextView
+                android:id="@+id/tvNotifActiveBannerHint"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="2dp"
+                android:text="Dashboard alert only"
+                android:textColor="@color/visteon_text_muted"
+                android:textSize="11sp" />
+        </LinearLayout>
+
+        <Button
+            android:id="@+id/btnNotifTabDismissCurrent"
+            style="@style/Widget.MaterialComponents.Button.OutlinedButton"
+            android:layout_width="wrap_content"
+            android:layout_height="36dp"
+            android:minWidth="0dp"
+            android:paddingHorizontal="12dp"
+            android:text="Hide alert"
+            android:textAllCaps="false"
+            android:textColor="@color/visteon_text_primary"
+            android:textSize="12sp"
+            app:strokeColor="@color/visteon_border_subtle" />
+    </LinearLayout>
+
+    <!-- Empty State -->
+    <TextView
+        android:id="@+id/tvNotifTabEmpty"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1"
+        android:gravity="center"
+        android:padding="24dp"
+        android:text="No notifications in temporary memory.\nSMS, WhatsApp, Instagram &amp; incoming calls appear here."
+        android:textColor="@color/visteon_text_secondary"
+        android:textSize="14sp" />
+
+    <androidx.recyclerview.widget.RecyclerView
+        android:id="@+id/rvNotificationsList"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_marginTop="12dp"
+        android:layout_weight="1"
+        android:visibility="gone" />
+
+    <!-- Bottom Clear History Pill -->
+    <Button
+        android:id="@+id/btnNotifTabClearHistory"
+        style="@style/Widget.MaterialComponents.Button.OutlinedButton"
+        android:layout_width="wrap_content"
+        android:layout_height="44dp"
+        android:layout_gravity="center_horizontal"
+        android:layout_marginTop="12dp"
+        android:paddingHorizontal="24dp"
+        android:text="Clear History"
+        android:textAllCaps="false"
+        android:textColor="@color/visteon_text_primary"
+        android:textSize="13sp"
+        app:cornerRadius="16dp"
+        app:strokeColor="@color/visteon_border_subtle" />
+</LinearLayout>

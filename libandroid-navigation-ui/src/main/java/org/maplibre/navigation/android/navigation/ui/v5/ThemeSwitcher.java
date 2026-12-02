@@ -90,7 +90,7 @@ public class ThemeSwitcher {
       int prefLightTheme = retrieveThemeResIdFromPreferences(context, NavigationConstants.NAVIGATION_VIEW_LIGHT_THEME);
       int prefDarkTheme = retrieveThemeResIdFromPreferences(context, NavigationConstants.NAVIGATION_VIEW_DARK_THEME);
       prefLightTheme = prefLightTheme == 0 ? R.style.NavigationViewLight : prefLightTheme;
-      prefDarkTheme = prefLightTheme == 0 ? R.style.NavigationViewDark : prefDarkTheme;
+      prefDarkTheme = prefDarkTheme == 0 ? R.style.NavigationViewDark : prefDarkTheme;
       context.setTheme(nightModeEnabled ? prefDarkTheme : prefLightTheme);
       return;
     }

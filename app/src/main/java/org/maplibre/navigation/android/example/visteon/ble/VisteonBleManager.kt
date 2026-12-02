@@ -132,6 +132,9 @@ object VisteonBleManager : VisteonDashboardTransport {
     @Volatile
     private var reconnectAttempt: Int = 0
 
+    @Volatile
+    private var hasEstablishedSession: Boolean = false
+
     // Telemetry coalescing & change detection state
     @Volatile
     private var lastSentSignature: String? = null
@@ -182,11 +185,55 @@ object VisteonBleManager : VisteonDashboardTransport {
         val ctx = appContext ?: return
         val adapter = BlePermissionHelper.getBluetoothAdapter(ctx)
         val hasPerms = BlePermissionHelper.hasAllCoreBlePermissions(ctx)
+        val enabled = BlePermissionHelper.isBluetoothEnabled(ctx)
         val authAddresses = authorizedStore?.getAuthorizedAddresses() ?: emptySet()
+        val bondedList = if (adapter != null && hasPerms && enabled) {
+            try {
+                adapter.bondedDevices.orEmpty().mapNotNull { dev ->
+                    val addr = dev.address?.uppercase() ?: return@mapNotNull null
+                    val auth = authAddresses.contains(addr)
+                    val devType = dev.type
+                    val hasVisteonUuid = try {
+                        dev.uuids?.any { it.uuid == VisteonBleConstants.SERVICE_UUID } == true
+                    } catch (_: SecurityException) {
+                        false
+                    }
+                    val isBleCapable = devType == BluetoothDevice.DEVICE_TYPE_LE ||
+                        devType == BluetoothDevice.DEVICE_TYPE_DUAL ||
+                        devType == BluetoothDevice.DEVICE_TYPE_UNKNOWN ||
+                        hasVisteonUuid ||
+                        auth
+                    if (!isBleCapable) return@mapNotNull null
+                    val devName = try {
+                        dev.name ?: addr
+                    } catch (_: SecurityException) {
+                        addr
+                    }
+                    BleScanDevice(
+                        address = addr,
+                        name = devName,
+                        rssi = 0,
+                        hasVisteonService = hasVisteonUuid,
+                        isAuthorized = auth,
+                        lastSeenMs = 0L,
+                        isBonded = true
+                    )
+                }.sortedWith(
+                    compareByDescending<BleScanDevice> { it.hasVisteonService }
+                        .thenByDescending { it.isAuthorized }
+                )
+            } catch (_: SecurityException) {
+                emptyList()
+            }
+        } else {
+            emptyList()
+        }
+
         _uiState.value = _uiState.value.copy(
             isBluetoothAdapterAvailable = adapter != null,
-            isBluetoothEnabled = BlePermissionHelper.isBluetoothEnabled(ctx),
+            isBluetoothEnabled = enabled,
             hasBlePermissions = hasPerms,
+            bondedDevices = bondedList,
             authorizedAddresses = authAddresses
         )
     }
@@ -202,7 +249,11 @@ object VisteonBleManager : VisteonDashboardTransport {
                 val hadLink = _uiState.value.connectionState != BleConnectionState.DISCONNECTED ||
                     _uiState.value.isScanning ||
                     activeGatt != null
+                hasEstablishedSession = false
                 stopScan()
+                synchronized(discoveredDevices) {
+                    discoveredDevices.clear()
+                }
                 if (hadLink) {
                     manualDisconnectRequested = true
                     reconnectJob?.cancel()
@@ -221,7 +272,10 @@ object VisteonBleManager : VisteonDashboardTransport {
                     connectionState = BleConnectionState.DISCONNECTED,
                     connectedDeviceAddress = null,
                     connectedDeviceName = null,
+                    bondedDevices = emptyList(),
+                    scanResults = emptyList(),
                     deviceInfo = null,
+                    lastErrorMessage = null,
                     negotiatedMtu = VisteonBleConstants.DEFAULT_MTU,
                     attPayloadSize = VisteonBleConstants.MIN_ATT_PAYLOAD_BYTES,
                     lastStatusBanner = "Bluetooth adapter turned OFF"
@@ -346,6 +400,7 @@ object VisteonBleManager : VisteonDashboardTransport {
 
         stopScan()
         manualDisconnectRequested = false
+        hasEstablishedSession = false
         reconnectAttempt = 0
         reconnectJob?.cancel()
 
@@ -353,6 +408,11 @@ object VisteonBleManager : VisteonDashboardTransport {
         authorizedStore?.authorizeDevice(normalizedAddr, deviceName)
         targetDeviceAddress = normalizedAddr
         targetDeviceName = deviceName ?: normalizedAddr
+        _uiState.value = _uiState.value.copy(
+            lastErrorMessage = null,
+            lastAttemptedAddress = normalizedAddr,
+            lastAttemptedName = targetDeviceName
+        )
 
         refreshScanDeviceAuthorizationFlags()
         refreshEnvironmentStatus()
@@ -372,6 +432,7 @@ object VisteonBleManager : VisteonDashboardTransport {
 
     override fun disconnect(manual: Boolean) {
         manualDisconnectRequested = manual
+        hasEstablishedSession = false
         reconnectJob?.cancel()
         reconnectJob = null
         stopScan()
@@ -390,6 +451,7 @@ object VisteonBleManager : VisteonDashboardTransport {
             connectedDeviceAddress = null,
             connectedDeviceName = null,
             deviceInfo = null,
+            lastErrorMessage = if (manual) null else _uiState.value.lastErrorMessage,
             negotiatedMtu = VisteonBleConstants.DEFAULT_MTU,
             attPayloadSize = VisteonBleConstants.MIN_ATT_PAYLOAD_BYTES,
             lastStatusBanner = if (manual) "BLE disconnected manually" else "BLE disconnected"
@@ -1026,9 +1088,16 @@ object VisteonBleManager : VisteonDashboardTransport {
 
             val service = gatt.getService(VisteonBleConstants.SERVICE_UUID)
             if (service == null) {
+                val devName = targetDeviceName ?: gatt.device?.address ?: "Device"
+                val devAddr = targetDeviceAddress
                 appendDiagnosticLog("Visteon BLE Service ${VisteonBleConstants.SERVICE_UUID} not found")
-                updateStatus("Connected device does not expose Visteon BLE service")
                 disconnect(manual = true)
+                _uiState.value = _uiState.value.copy(
+                    lastErrorMessage = "$devName is not a compatible Visteon dashboard",
+                    lastAttemptedAddress = devAddr,
+                    lastAttemptedName = devName,
+                    lastStatusBanner = "Connected device does not expose Visteon BLE service"
+                )
                 return
             }
 
@@ -1038,9 +1107,16 @@ object VisteonBleManager : VisteonDashboardTransport {
             deviceInfoReadChar = service.getCharacteristic(VisteonBleConstants.CHAR_DEVICE_INFO_READ_UUID)
 
             if (telemetryWriteChar == null || commandNotifyChar == null || commandResultWriteChar == null) {
+                val devName = targetDeviceName ?: gatt.device?.address ?: "Device"
+                val devAddr = targetDeviceAddress
                 appendDiagnosticLog("Required Visteon characteristics missing on GATT server")
-                updateStatus("Missing required Visteon GATT characteristics")
                 disconnect(manual = true)
+                _uiState.value = _uiState.value.copy(
+                    lastErrorMessage = "$devName is missing required Visteon dashboard services",
+                    lastAttemptedAddress = devAddr,
+                    lastAttemptedName = devName,
+                    lastStatusBanner = "Missing required Visteon GATT characteristics"
+                )
                 return
             }
 
@@ -1163,11 +1239,13 @@ object VisteonBleManager : VisteonDashboardTransport {
     private fun markConnectionReady(gatt: BluetoothGatt) {
         val deviceName = targetDeviceName ?: gatt.device?.address ?: "Visteon Dashboard"
         val deviceAddr = gatt.device?.address?.uppercase() ?: targetDeviceAddress
+        hasEstablishedSession = true
 
         _uiState.value = _uiState.value.copy(
             connectionState = BleConnectionState.READY,
             connectedDeviceAddress = deviceAddr,
             connectedDeviceName = deviceName,
+            lastErrorMessage = null,
             lastStatusBanner = "READY: $deviceName (MTU ${_uiState.value.negotiatedMtu})"
         )
         appendDiagnosticLog("BLE session READY ($deviceName)")
@@ -1266,14 +1344,45 @@ object VisteonBleManager : VisteonDashboardTransport {
 
         val addr = targetDeviceAddress
         val name = targetDeviceName ?: addr
-        if (manualDisconnectRequested || addr == null || reconnectAttempt >= VisteonBleConstants.MAX_RECONNECT_ATTEMPTS) {
+        if (!hasEstablishedSession) {
+            targetDeviceAddress = null
+            targetDeviceName = null
             appContext?.let { VisteonBleService.stop(it) }
             _uiState.value = _uiState.value.copy(
                 connectionState = BleConnectionState.DISCONNECTED,
                 connectedDeviceAddress = null,
                 connectedDeviceName = null,
+                deviceInfo = null,
+                lastErrorMessage = "Could not connect to ${name ?: "device"}. Make sure dashboard is powered on and nearby.",
+                lastAttemptedAddress = addr,
+                lastAttemptedName = name,
+                lastStatusBanner = "Connection failed ($reason)"
+            )
+            transportCallbacks?.onTransportDisconnected(transportType, reason)
+            appendDiagnosticLog("Initial BLE connect failed ($reason); skipped auto-reconnect")
+            return
+        }
+
+        if (manualDisconnectRequested || addr == null || reconnectAttempt >= VisteonBleConstants.MAX_RECONNECT_ATTEMPTS) {
+            hasEstablishedSession = false
+            targetDeviceAddress = null
+            targetDeviceName = null
+            appContext?.let { VisteonBleService.stop(it) }
+            _uiState.value = _uiState.value.copy(
+                connectionState = BleConnectionState.DISCONNECTED,
+                connectedDeviceAddress = null,
+                connectedDeviceName = null,
+                deviceInfo = null,
+                lastErrorMessage = if (!manualDisconnectRequested && addr != null) {
+                    "Lost connection to ${name ?: "device"}"
+                } else {
+                    null
+                },
+                lastAttemptedAddress = addr,
+                lastAttemptedName = name,
                 lastStatusBanner = "Disconnected ($reason)"
             )
+            transportCallbacks?.onTransportDisconnected(transportType, reason)
             appendDiagnosticLog("Auto-reconnect exhausted or skipped: $reason")
             return
         }

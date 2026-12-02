@@ -101,6 +101,9 @@ object BluetoothClassicManager : VisteonDashboardTransport {
     @Volatile
     private var reconnectAttempt: Int = 0
 
+    @Volatile
+    private var hasEstablishedSession: Boolean = false
+
     private val discoveredMap = LinkedHashMap<String, ClassicBluetoothDevice>()
     private val frameDecoder = RfcommFrameDecoder()
     private val writeQueue = RfcommWriteQueue()
@@ -166,6 +169,27 @@ object BluetoothClassicManager : VisteonDashboardTransport {
                             discoveredDevices = discoveredMap.values.sortedByDescending { it.isAuthorized }
                         )
                     }
+                }
+
+                BluetoothDevice.ACTION_NAME_CHANGED -> {
+                    val device: BluetoothDevice? = getDeviceExtra(intent)
+                    val addr = device?.address?.uppercase() ?: return
+                    val resolvedName = try {
+                        device.name ?: addr
+                    } catch (_: SecurityException) {
+                        addr
+                    }
+                    synchronized(discoveredMap) {
+                        discoveredMap[addr]?.let { existing ->
+                            if (existing.name != resolvedName) {
+                                discoveredMap[addr] = existing.copy(name = resolvedName)
+                                _uiState.value = _uiState.value.copy(
+                                    discoveredDevices = discoveredMap.values.sortedByDescending { it.isAuthorized }
+                                )
+                            }
+                        }
+                    }
+                    refreshPairedDevices()
                 }
 
                 BluetoothDevice.ACTION_BOND_STATE_CHANGED -> {
@@ -246,6 +270,7 @@ object BluetoothClassicManager : VisteonDashboardTransport {
         }
 
         discoveredMap.clear()
+        _uiState.value = _uiState.value.copy(discoveredDevices = emptyList())
         refreshPairedDevices()
         return try {
             if (adapter.isDiscovering) {
@@ -300,6 +325,7 @@ object BluetoothClassicManager : VisteonDashboardTransport {
 
         stopDiscovery()
         manualDisconnectRequested = false
+        hasEstablishedSession = false
         reconnectAttempt = 0
         reconnectJob?.cancel()
 
@@ -308,6 +334,11 @@ object BluetoothClassicManager : VisteonDashboardTransport {
         authorizedStore?.authorizeDevice(normalized, display)
         targetDeviceAddress = normalized
         targetDeviceName = display
+        _uiState.value = _uiState.value.copy(
+            lastErrorMessage = null,
+            lastAttemptedAddress = normalized,
+            lastAttemptedName = display
+        )
         refreshPairedDevices()
         refreshDiscoveredAuthorizationFlags()
 
@@ -377,6 +408,7 @@ object BluetoothClassicManager : VisteonDashboardTransport {
 
     override fun disconnect(manual: Boolean) {
         manualDisconnectRequested = manual
+        hasEstablishedSession = false
         pendingConnectAfterBondAddress = null
         reconnectJob?.cancel()
         reconnectJob = null
@@ -395,6 +427,7 @@ object BluetoothClassicManager : VisteonDashboardTransport {
             selectedDeviceName = null,
             selectedDeviceBonded = false,
             selectedDeviceAuthorized = false,
+            lastErrorMessage = if (manual) null else _uiState.value.lastErrorMessage,
             counters = _uiState.value.counters.copy(queueDepth = 0),
             lastStatusBanner = if (manual) "Classic RFCOMM disconnected manually" else "Classic RFCOMM disconnected"
         )
@@ -407,11 +440,13 @@ object BluetoothClassicManager : VisteonDashboardTransport {
             BluetoothAdapter.STATE_TURNING_OFF,
             BluetoothAdapter.STATE_OFF -> {
                 manualDisconnectRequested = true
+                hasEstablishedSession = false
                 pendingConnectAfterBondAddress = null
                 reconnectJob?.cancel()
                 reconnectJob = null
                 stopDiscovery()
                 closeSocketAndStreams()
+                discoveredMap.clear()
                 targetDeviceAddress = null
                 targetDeviceName = null
                 frameDecoder.reset()
@@ -420,9 +455,12 @@ object BluetoothClassicManager : VisteonDashboardTransport {
                     connectionState = DashboardConnectionState.DISCONNECTED,
                     isDiscovering = false,
                     pairedDevices = emptyList(),
+                    discoveredDevices = emptyList(),
                     selectedDeviceAddress = null,
                     selectedDeviceName = null,
                     selectedDeviceBonded = false,
+                    selectedDeviceAuthorized = false,
+                    lastErrorMessage = null,
                     counters = _uiState.value.counters.copy(queueDepth = 0),
                     lastStatusBanner = "Bluetooth turned OFF (RFCOMM stopped safely)"
                 )
@@ -603,9 +641,11 @@ object BluetoothClassicManager : VisteonDashboardTransport {
                 activeInput = socket.inputStream
                 activeOutput = socket.outputStream
                 reconnectAttempt = 0
+                hasEstablishedSession = true
 
                 _uiState.value = _uiState.value.copy(
                     connectionState = DashboardConnectionState.READY,
+                    lastErrorMessage = null,
                     lastStatusBanner = "RFCOMM READY: $displayName"
                 )
                 VisteonBleService.start(ctx, "RFCOMM: $displayName")
@@ -742,10 +782,45 @@ object BluetoothClassicManager : VisteonDashboardTransport {
         val addr = targetDeviceAddress
         val name = targetDeviceName ?: addr
 
-        if (manualDisconnectRequested || addr == null || !btOn || adapter == null || reconnectAttempt >= VisteonClassicConstants.MAX_RECONNECT_ATTEMPTS) {
+        if (!hasEstablishedSession) {
+            targetDeviceAddress = null
+            targetDeviceName = null
             ctx?.let { VisteonBleService.stop(it) }
             _uiState.value = _uiState.value.copy(
                 connectionState = DashboardConnectionState.DISCONNECTED,
+                selectedDeviceAddress = null,
+                selectedDeviceName = null,
+                selectedDeviceBonded = false,
+                selectedDeviceAuthorized = false,
+                lastErrorMessage = "Could not connect to ${name ?: "device"}. Make sure dashboard is powered on and nearby.",
+                lastAttemptedAddress = addr,
+                lastAttemptedName = name,
+                counters = _uiState.value.counters.copy(queueDepth = 0),
+                lastStatusBanner = "Connection failed for ${name ?: "device"} ($reason)"
+            )
+            callbacks?.onTransportDisconnected(transportType, reason)
+            logEvent("RFCOMM initial connect failed ($reason); skipped auto-reconnect")
+            return
+        }
+
+        if (manualDisconnectRequested || addr == null || !btOn || adapter == null || reconnectAttempt >= VisteonClassicConstants.MAX_RECONNECT_ATTEMPTS) {
+            hasEstablishedSession = false
+            targetDeviceAddress = null
+            targetDeviceName = null
+            ctx?.let { VisteonBleService.stop(it) }
+            _uiState.value = _uiState.value.copy(
+                connectionState = DashboardConnectionState.DISCONNECTED,
+                selectedDeviceAddress = null,
+                selectedDeviceName = null,
+                selectedDeviceBonded = false,
+                selectedDeviceAuthorized = false,
+                lastErrorMessage = if (!manualDisconnectRequested && addr != null) {
+                    "Lost connection to ${name ?: "device"}"
+                } else {
+                    null
+                },
+                lastAttemptedAddress = addr,
+                lastAttemptedName = name,
                 counters = _uiState.value.counters.copy(queueDepth = 0),
                 lastStatusBanner = "RFCOMM disconnected ($reason)"
             )
@@ -870,6 +945,7 @@ object BluetoothClassicManager : VisteonDashboardTransport {
             addAction(BluetoothAdapter.ACTION_DISCOVERY_STARTED)
             addAction(BluetoothAdapter.ACTION_DISCOVERY_FINISHED)
             addAction(BluetoothDevice.ACTION_FOUND)
+            addAction(BluetoothDevice.ACTION_NAME_CHANGED)
             addAction(BluetoothDevice.ACTION_BOND_STATE_CHANGED)
         }
         try {

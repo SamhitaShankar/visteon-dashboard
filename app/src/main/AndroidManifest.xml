@@ -33,28 +33,30 @@
         android:label="@string/app_name"
         android:roundIcon="@mipmap/ic_launcher_round"
         android:supportsRtl="true"
-        android:theme="@style/AppTheme">
+        android:theme="@style/VisteonTheme">
         <activity
-            android:name=".MockNavigationActivity"
-            android:label="@string/title_mock_navigation">
-            <meta-data
-                android:name="android.support.PARENT_ACTIVITY"
-                android:value=".MainActivity" />
+            android:name=".visteon.ui.VisteonMainActivity"
+            android:exported="true"
+            android:launchMode="singleTop"
+            android:windowSoftInputMode="adjustResize">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
         </activity>
         <activity
-            android:name=".ValhallaNavigationActivity"
-            android:label="@string/title_valhalla_navigation">
-            <meta-data
-                android:name="android.support.PARENT_ACTIVITY"
-                android:value=".MainActivity" />
-        </activity>
+            android:name=".visteon.ui.VisteonConnectionActivity"
+            android:exported="false"
+            android:label="Connection" />
+        <activity
+            android:name=".visteon.ui.VisteonDeveloperToolsActivity"
+            android:exported="false"
+            android:label="Developer Tools" />
         <activity
             android:name=".visteon.ble.VisteonBleDiagnosticsActivity"
-            android:label="@string/title_visteon_ble_diagnostics">
-            <meta-data
-                android:name="android.support.PARENT_ACTIVITY"
-                android:value=".MainActivity" />
-        </activity>
+            android:exported="false"
+            android:label="@string/title_visteon_ble_diagnostics" />
         <service
             android:name=".visteon.ble.VisteonBleService"
             android:exported="false"
@@ -68,50 +70,6 @@
                 <action android:name="android.service.notification.NotificationListenerService" />
             </intent-filter>
         </service>
-        <activity
-            android:name=".GraphHopperNavigationActivity"
-            android:label="@string/title_graphhopper_navigation">
-            <meta-data
-                android:name="android.support.PARENT_ACTIVITY"
-                android:value=".MainActivity" />
-        </activity>
-        <activity
-            android:name=".NavigationUIActivity"
-            android:label="@string/title_navigation_ui">
-            <meta-data
-                android:name="android.support.PARENT_ACTIVITY"
-                android:value=".MainActivity" />
-        </activity>
-        <activity
-            android:name=".SnapToRouteNavigationActivity"
-            android:label="@string/title_snap_to_route">
-            <meta-data
-                android:name="android.support.PARENT_ACTIVITY"
-                android:value=".MainActivity" />
-        </activity>
-        <activity
-            android:name=".NavigationWithForegroundNotificationActivity"
-            android:label="@string/title_foreground_notification">
-            <meta-data
-                android:name="android.support.PARENT_ACTIVITY"
-                android:value=".MainActivity" />
-        </activity>
-        <activity
-            android:name=".NavigationWithCustomForegroundNotificationActivity"
-            android:label="@string/title_custom_foreground_notification">
-            <meta-data
-                android:name="android.support.PARENT_ACTIVITY"
-                android:value=".MainActivity" />
-        </activity>
-        <activity
-            android:name=".MainActivity"
-            android:exported="true">
-            <intent-filter>
-                <action android:name="android.intent.action.MAIN" />
-
-                <category android:name="android.intent.category.LAUNCHER" />
-            </intent-filter>
-        </activity>
     </application>
 
 </manifest>

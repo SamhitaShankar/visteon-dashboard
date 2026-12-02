@@ -3,12 +3,14 @@
     xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="wrap_content"
     android:layout_height="wrap_content"
+    android:layout_marginStart="4dp"
+    android:layout_marginEnd="4dp"
     android:layout_marginBottom="4dp"
     android:layout_marginTop="4dp">
 
     <org.maplibre.navigation.android.navigation.ui.v5.instruction.turnlane.TurnLaneView
         android:id="@+id/turnLaneView"
-        android:layout_width="24dp"
-        android:layout_height="24dp"/>
+        android:layout_width="28dp"
+        android:layout_height="28dp"/>
 
 </RelativeLayout>

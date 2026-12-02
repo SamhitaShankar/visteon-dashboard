@@ -57,9 +57,7 @@ class VisteonBleDiagnosticsDialogFragment : DialogFragment() {
         container: ViewGroup?,
         savedInstanceState: Bundle?
     ): View {
-        // MapLibreNavigationActivity uses a dark theme; wrap with AppTheme (Light) so
-        // diagnostics cards, radio buttons, and the X close button stay high-contrast.
-        val themedContext = ContextThemeWrapper(requireContext(), R.style.AppTheme)
+        val themedContext = ContextThemeWrapper(requireContext(), R.style.VisteonModalDialogTheme)
         val themedInflater = inflater.cloneInContext(themedContext)
         _binding = ActivityVisteonBleDiagnosticsBinding.inflate(themedInflater, container, false)
         return binding.root
@@ -86,7 +84,9 @@ class VisteonBleDiagnosticsDialogFragment : DialogFragment() {
             },
             onCloseRequested = {
                 dismissAllowingStateLoss()
-            }
+            },
+            initialCategory = DeveloperDiagnosticsCategory.ALL,
+            entryMode = DiagnosticEntryMode.IN_NAVIGATION_OVERLAY
         )
         controller.attach()
     }

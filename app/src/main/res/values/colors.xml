@@ -1,8 +1,37 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="colorPrimary">#8D64F9</color>
-    <color name="colorPrimaryDark">#7845F3</color>
-    <color name="colorAccent">#F56FA3</color>
-    <color name="red">#FF0000</color>
+    <color name="colorPrimary">#7C5CFF</color>
+    <color name="colorPrimaryDark">#6344E8</color>
+    <color name="colorAccent">#2563EB</color>
+    <color name="red">#EF4444</color>
     <color name="white">#FFFFFF</color>
+
+    <!-- Day / Light Mode Visteon Design System -->
+    <color name="visteon_bg_primary">#F3F5FA</color>
+    <color name="visteon_bg_nav_bar">#FFFFFF</color>
+    <color name="visteon_surface_card">#FFFFFF</color>
+    <color name="visteon_surface_elevated">#EAEFF8</color>
+    <color name="visteon_surface_subtle">#E2E8F0</color>
+    <color name="visteon_border_subtle">#D2DCEB</color>
+
+    <color name="visteon_text_primary">#0F172A</color>
+    <color name="visteon_text_secondary">#475569</color>
+    <color name="visteon_text_muted">#64748B</color>
+
+    <color name="visteon_accent_purple">#7C5CFF</color>
+    <color name="visteon_accent_purple_dark">#5E3FE8</color>
+    <color name="visteon_accent_purple_soft">#227C5CFF</color>
+
+    <color name="visteon_nav_blue">#2563EB</color>
+    <color name="visteon_nav_banner_bg">#111D38</color>
+    <color name="visteon_status_green">#22C55E</color>
+    <color name="visteon_status_amber">#F59E0B</color>
+    <color name="visteon_danger_red">#EF4444</color>
+    <color name="visteon_danger_red_soft">#22EF4444</color>
+
+    <!-- Notification badge colors -->
+    <color name="visteon_app_whatsapp">#25D366</color>
+    <color name="visteon_app_instagram">#E1306C</color>
+    <color name="visteon_app_sms">#2563EB</color>
+    <color name="visteon_app_call">#2563EB</color>
 </resources>

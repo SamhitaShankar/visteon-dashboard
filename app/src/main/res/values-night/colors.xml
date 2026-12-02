@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Primary Dark Automotive Design System (Approved Reference Aesthetic) -->
+    <color name="visteon_bg_primary">#0A0D16</color>
+    <color name="visteon_bg_nav_bar">#0D111D</color>
+    <color name="visteon_surface_card">#141A2B</color>
+    <color name="visteon_surface_elevated">#1B2338</color>
+    <color name="visteon_surface_subtle">#101626</color>
+    <color name="visteon_border_subtle">#27314D</color>
+
+    <color name="visteon_text_primary">#F8FAFC</color>
+    <color name="visteon_text_secondary">#9BA7C0</color>
+    <color name="visteon_text_muted">#6D7A96</color>
+
+    <color name="visteon_accent_purple">#7C5CFF</color>
+    <color name="visteon_accent_purple_dark">#5E3FE8</color>
+    <color name="visteon_accent_purple_soft">#2A7C5CFF</color>
+
+    <color name="visteon_nav_blue">#2563EB</color>
+    <color name="visteon_nav_banner_bg">#0F1A34</color>
+    <color name="visteon_status_green">#22C55E</color>
+    <color name="visteon_status_amber">#F59E0B</color>
+    <color name="visteon_danger_red">#EF4444</color>
+    <color name="visteon_danger_red_soft">#26EF4444</color>
+</resources>

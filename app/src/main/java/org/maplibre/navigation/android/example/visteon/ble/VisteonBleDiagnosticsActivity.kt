@@ -10,6 +10,7 @@ import androidx.appcompat.app.AppCompatActivity
 import org.maplibre.navigation.android.example.databinding.ActivityVisteonBleDiagnosticsBinding
 import org.maplibre.navigation.android.example.visteon.comm.VisteonCommCoordinator
 import org.maplibre.navigation.android.example.visteon.comm.VisteonTransportType
+import org.maplibre.navigation.android.example.visteon.ui.VisteonSystemBars
 
 /**
  * Unified Day 3 Bluetooth Diagnostics screen (Classic RFCOMM primary, BLE GATT alt).
@@ -43,8 +44,17 @@ class VisteonBleDiagnosticsActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        VisteonSystemBars.apply(this)
         binding = ActivityVisteonBleDiagnosticsBinding.inflate(layoutInflater)
         setContentView(binding.root)
+
+        val category = intent.getStringExtra(EXTRA_CATEGORY)?.let { raw ->
+            runCatching { DeveloperDiagnosticsCategory.valueOf(raw) }.getOrNull()
+        } ?: DeveloperDiagnosticsCategory.ALL
+        val entryMode = DiagnosticEntryPolicy.resolveEntryMode(
+            explicitModeName = intent.getStringExtra(EXTRA_ENTRY_MODE),
+            initialCategory = category
+        )
 
         VisteonBleDiagnosticsController(
             context = this,
@@ -59,7 +69,20 @@ class VisteonBleDiagnosticsActivity : AppCompatActivity() {
                 } catch (_: SecurityException) {
                     Toast.makeText(this, "Enable Bluetooth in system settings", Toast.LENGTH_SHORT).show()
                 }
-            }
+            },
+            onBackRequested = { finish() },
+            initialCategory = category,
+            entryMode = entryMode
         ).attach()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        VisteonSystemBars.apply(this)
+    }
+
+    companion object {
+        const val EXTRA_CATEGORY = "extra_developer_diagnostics_category"
+        const val EXTRA_ENTRY_MODE = "extra_developer_diagnostics_entry_mode"
     }
 }

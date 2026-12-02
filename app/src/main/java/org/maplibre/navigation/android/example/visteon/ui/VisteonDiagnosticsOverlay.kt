@@ -16,8 +16,12 @@ import org.maplibre.navigation.android.example.databinding.LayoutVisteonDiagnost
 import org.maplibre.navigation.android.example.visteon.ble.VisteonBleDiagnosticsDialogFragment
 import org.maplibre.navigation.android.example.visteon.bridge.VisteonNavigationBridge
 import org.maplibre.navigation.android.example.visteon.notifications.NotificationEventType
+import org.maplibre.navigation.android.example.visteon.notifications.NotificationPresentationHelper
+import org.maplibre.navigation.android.example.visteon.notifications.SupportedAppCategory
 import org.maplibre.navigation.android.example.visteon.notifications.VisteonNotificationManager
 import org.maplibre.navigation.android.example.visteon.notifications.VisteonNotificationState
+import org.maplibre.navigation.android.example.visteon.settings.VisteonAppPreferences
+import org.maplibre.navigation.android.example.R
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -47,23 +51,33 @@ class VisteonDiagnosticsOverlay(
 
         binding.btnSimulateOffRoute.visibility = View.GONE
         binding.btnSimulateOffRoute.setOnClickListener {
-            if (BuildConfig.DEBUG) {
+            if (VisteonAppPreferences.settings.value.developerModeEnabled) {
                 VisteonNavigationBridge.triggerSimulatedOffRoute()
             }
         }
 
-        binding.btnOpenBleDiagnostics.visibility = if (BuildConfig.DEBUG) View.VISIBLE else View.GONE
         binding.btnOpenBleDiagnostics.setOnClickListener {
-            if (BuildConfig.DEBUG) {
+            if (VisteonAppPreferences.settings.value.developerModeEnabled) {
                 openInPlaceBleDiagnostics(parent.context, lifecycleOwner)
             }
         }
 
-        // Dynamically align HUD 8-12dp below the navigation instruction banner
+        binding.btnNavBannerDismiss.setOnClickListener {
+            VisteonNotificationManager.dismissCurrentFromDashboard()
+        }
+
+        // Dynamically align overlay 10dp below MapLibre's top maneuver banner so alerts/HUD never cover instructions
         alignBelowInstructionBanner(parent)
 
         lifecycleOwner.lifecycleScope.launch {
             lifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                launch {
+                    VisteonAppPreferences.settings.collect { appSettings ->
+                        val devOn = appSettings.developerModeEnabled
+                        binding.visteonDiagnosticsCard.visibility = if (devOn) View.VISIBLE else View.GONE
+                        binding.btnOpenBleDiagnostics.visibility = if (devOn) View.VISIBLE else View.GONE
+                    }
+                }
                 launch {
                     VisteonNavigationBridge.navigationState.collect { state ->
                         updateUi(state)
@@ -79,23 +93,51 @@ class VisteonDiagnosticsOverlay(
     }
 
     private fun updateNotificationPreview(notifState: VisteonNotificationState) {
-        if (!BuildConfig.DEBUG) {
-            binding.tvNotifOverlayPreview.visibility = View.GONE
-            return
-        }
         val active = notifState.primaryActiveAlert()
         if (active == null) {
+            binding.cardNavNotificationBanner.visibility = View.GONE
             binding.tvNotifOverlayPreview.visibility = View.GONE
             return
         }
         val simTag = if (active.isSimulated) "[SIM] " else ""
-        val kind = if (active.eventType == NotificationEventType.CALL_ALERT) "CALL" else "MSG"
+        val isCall = active.eventType == NotificationEventType.CALL_ALERT ||
+            active.eventType == NotificationEventType.CALL_UPDATE
+        val friendlyApp = NotificationPresentationHelper.resolveFriendlyAppName(
+            active.appCategory,
+            active.packageName,
+            active.appName
+        )
+        val kind = if (isCall) "CALL" else "MSG"
         val details = listOfNotNull(active.sender, active.preview).joinToString(": ")
-        binding.tvNotifOverlayPreview.visibility = View.VISIBLE
-        binding.tvNotifOverlayPreview.text = if (details.isNotBlank()) {
-            "$simTag$kind [${active.appName}] $details"
+
+        // Show compact, unobtrusive notification card below maneuver banner for all users
+        binding.cardNavNotificationBanner.visibility = View.VISIBLE
+        binding.tvNavBannerTitle.text = "$simTag$friendlyApp${active.sender?.let { " • $it" } ?: ""}"
+        binding.tvNavBannerSubtitle.text = NotificationPresentationHelper.formatNotificationBody(
+            active,
+            notifState.preferences.privacyMode
+        )
+        val badgeBg = when {
+            isCall || active.appCategory == SupportedAppCategory.PHONE_CALL -> R.color.visteon_app_call
+            active.appCategory == SupportedAppCategory.WHATSAPP -> R.color.visteon_app_whatsapp
+            active.appCategory == SupportedAppCategory.INSTAGRAM -> R.color.visteon_app_instagram
+            else -> R.color.visteon_app_sms
+        }
+        binding.ivNavBannerAppIcon.backgroundTintList =
+            android.content.res.ColorStateList.valueOf(androidx.core.content.ContextCompat.getColor(binding.root.context, badgeBg))
+        binding.ivNavBannerAppIcon.setImageResource(
+            if (isCall) R.drawable.ic_visteon_call else R.drawable.ic_visteon_chat
+        )
+
+        if (VisteonAppPreferences.settings.value.developerModeEnabled) {
+            binding.tvNotifOverlayPreview.visibility = View.VISIBLE
+            binding.tvNotifOverlayPreview.text = if (details.isNotBlank()) {
+                "$simTag$kind [${active.appName}] $details"
+            } else {
+                "$simTag$kind [${active.appName}] (${notifState.preferences.privacyMode.displayName})"
+            }
         } else {
-            "$simTag$kind [${active.appName}] (${notifState.preferences.privacyMode.displayName})"
+            binding.tvNotifOverlayPreview.visibility = View.GONE
         }
     }
 
@@ -124,7 +166,8 @@ class VisteonDiagnosticsOverlay(
     }
 
     private fun updateUi(state: org.maplibre.navigation.android.example.visteon.model.VisteonNavigationState) {
-        val showSimulateOffRoute = BuildConfig.DEBUG && state.isNavigating && state.isSimulated
+        val devMode = VisteonAppPreferences.settings.value.developerModeEnabled
+        val showSimulateOffRoute = devMode && state.isNavigating && state.isSimulated
         binding.btnSimulateOffRoute.visibility = if (showSimulateOffRoute) View.VISIBLE else View.GONE
 
         if (!state.isNavigating) {
@@ -156,7 +199,7 @@ class VisteonDiagnosticsOverlay(
         binding.tvStreet.text = "Current Rd: ${state.upcomingStreetName ?: "--"}"
 
         val instruction = state.instructionText ?: ""
-        val nextLabel = if (isLikelyStreetName(instruction)) "Next Rd" else "Next Action"
+        val nextLabel = if (isStreetNameInstruction(instruction)) "Next Rd" else "Next Action"
         binding.tvInstruction.text = "$nextLabel: ${if (instruction.isNotEmpty()) instruction else "--"}"
 
         val remDist = state.formattedRouteDistance ?: "--"
@@ -194,40 +237,73 @@ class VisteonDiagnosticsOverlay(
 
     private fun alignBelowInstructionBanner(container: ViewGroup) {
         val rootActivityView = container.rootView
+        val pkg = container.context.packageName
+        val instructionLayout = rootActivityView.findViewById<View>(
+            container.resources.getIdentifier("instructionLayout", "id", pkg)
+        )
+        val extraContentLayout = rootActivityView.findViewById<View>(
+            container.resources.getIdentifier("extraInstructionContentLayout", "id", pkg)
+        )
         val instructionView = rootActivityView.findViewById<View>(
-            container.resources.getIdentifier("instructionLayout", "id", container.context.packageName)
-        ) ?: rootActivityView.findViewById<View>(
-            container.resources.getIdentifier("instructionView", "id", container.context.packageName)
+            container.resources.getIdentifier("instructionView", "id", pkg)
+        )
+        val soundLayout = rootActivityView.findViewById<View>(
+            container.resources.getIdentifier("soundLayout", "id", pkg)
         )
 
-        val targetGapPx = (10 * container.resources.displayMetrics.density).toInt()
+        val density = container.resources.displayMetrics.density
+        val targetGapPx = (10 * density).toInt()
+        val defaultEndMarginPx = (12 * density).toInt()
 
         val adjustMargin = {
-            val bannerBottom = if (instructionView != null && instructionView.height > 0) {
+            // Anchor below lane-guidance/sub-instruction rows when visible so banners never cover turn lanes.
+            val anchorView = when {
+                extraContentLayout != null && extraContentLayout.visibility == View.VISIBLE && extraContentLayout.height > 0 ->
+                    extraContentLayout
+                instructionLayout != null && instructionLayout.height > 0 ->
+                    instructionLayout
+                instructionView != null && instructionView.height > 0 ->
+                    instructionView
+                else -> null
+            }
+
+            val bannerBottom = if (anchorView != null) {
                 val loc = IntArray(2)
-                instructionView.getLocationOnScreen(loc)
+                anchorView.getLocationOnScreen(loc)
                 val containerLoc = IntArray(2)
                 container.getLocationOnScreen(containerLoc)
-                val relativeBottom = loc[1] + instructionView.height - containerLoc[1]
+                val relativeBottom = loc[1] + anchorView.height - containerLoc[1]
                 relativeBottom.coerceAtLeast(0)
             } else {
-                (96 * container.resources.displayMetrics.density).toInt()
+                (96 * density).toInt()
             }
 
-            val lp = binding.visteonDiagnosticsCard.layoutParams as? ViewGroup.MarginLayoutParams
+            val lp = binding.visteonOverlayRoot.layoutParams as? ViewGroup.MarginLayoutParams
             if (lp != null) {
                 lp.topMargin = bannerBottom + targetGapPx
-                binding.visteonDiagnosticsCard.layoutParams = lp
+                binding.visteonOverlayRoot.layoutParams = lp
+            }
+
+            // Keep compact notification banner clear of the right-aligned mute button below instruction extras.
+            val endClearance = if (soundLayout != null && soundLayout.visibility == View.VISIBLE && soundLayout.width > 0) {
+                soundLayout.width + (12 * density).toInt()
+            } else {
+                defaultEndMarginPx
+            }
+            val bannerLp = binding.cardNavNotificationBanner.layoutParams as? ViewGroup.MarginLayoutParams
+            if (bannerLp != null && bannerLp.marginEnd != endClearance) {
+                bannerLp.marginEnd = endClearance
+                binding.cardNavNotificationBanner.layoutParams = bannerLp
             }
         }
 
-        instructionView?.addOnLayoutChangeListener { _, _, top, _, bottom, _, _, _, _ ->
-            adjustMargin()
-        }
+        instructionLayout?.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> adjustMargin() }
+        extraContentLayout?.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> adjustMargin() }
+        soundLayout?.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> adjustMargin() }
         container.post { adjustMargin() }
     }
 
-    private fun isLikelyStreetName(text: String): Boolean {
+    private fun isStreetNameInstruction(text: String): Boolean {
         if (text.isBlank()) return false
         val lower = text.lowercase()
         return lower.contains("road") || lower.contains("rd") ||

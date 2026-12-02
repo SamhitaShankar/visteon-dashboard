@@ -1,0 +1,160 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:padding="18dp">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical">
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="Notification Apps"
+            android:textSize="13sp"
+            android:textStyle="bold" />
+
+        <androidx.appcompat.widget.SwitchCompat
+            android:id="@+id/swPrefSms"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:minHeight="44dp"
+            android:text="SMS (Default SMS App)" />
+
+        <androidx.appcompat.widget.SwitchCompat
+            android:id="@+id/swPrefWhatsApp"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:minHeight="44dp"
+            android:text="WhatsApp Messages" />
+
+        <androidx.appcompat.widget.SwitchCompat
+            android:id="@+id/swPrefInstagram"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:minHeight="44dp"
+            android:text="Instagram Direct Messages" />
+
+        <androidx.appcompat.widget.SwitchCompat
+            android:id="@+id/swPrefInternetCalls"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:minHeight="44dp"
+            android:text="WhatsApp &amp; Instagram Call Alerts" />
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="10dp"
+            android:text="Privacy Mode"
+            android:textSize="13sp"
+            android:textStyle="bold" />
+
+        <RadioGroup
+            android:id="@+id/rgPrefPrivacy"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical">
+
+            <RadioButton
+                android:id="@+id/rbPrefPrivFull"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="Sender + Short Preview" />
+
+            <RadioButton
+                android:id="@+id/rbPrefPrivSender"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="Sender Only" />
+
+            <RadioButton
+                android:id="@+id/rbPrefPrivApp"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="App Only (Hide Sender &amp; Preview)" />
+        </RadioGroup>
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="10dp"
+            android:text="Popup Duration"
+            android:textSize="13sp"
+            android:textStyle="bold" />
+
+        <RadioGroup
+            android:id="@+id/rgPrefDuration"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal">
+
+            <RadioButton
+                android:id="@+id/rbPrefDur3"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:text="3s" />
+
+            <RadioButton
+                android:id="@+id/rbPrefDur5"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:text="5s" />
+
+            <RadioButton
+                android:id="@+id/rbPrefDur10"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:text="10s" />
+        </RadioGroup>
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="10dp"
+            android:text="Sound Preference"
+            android:textSize="13sp"
+            android:textStyle="bold" />
+
+        <RadioGroup
+            android:id="@+id/rgPrefSound"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical">
+
+            <RadioButton
+                android:id="@+id/rbPrefSoundOriginal"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="Original App Sound (Default)" />
+
+            <RadioButton
+                android:id="@+id/rbPrefSoundSilent"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="Silent Dashboard Alerts" />
+        </RadioGroup>
+
+        <androidx.appcompat.widget.SwitchCompat
+            android:id="@+id/swPrefHistory"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:minHeight="44dp"
+            android:text="Temporary In-Memory History (Max 10)" />
+
+        <Button
+            android:id="@+id/btnPrefClearHistory"
+            style="@style/Widget.MaterialComponents.Button.OutlinedButton"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:text="Clear Notification History Now"
+            android:textAllCaps="false" />
+    </LinearLayout>
+</ScrollView>

@@ -1,203 +1,273 @@
 <?xml version="1.0" encoding="utf-8"?>
-<androidx.cardview.widget.CardView xmlns:android="http://schemas.android.com/apk/res/android"
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
-    android:id="@+id/visteonDiagnosticsCard"
+    android:id="@+id/visteonOverlayRoot"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
-    android:layout_margin="12dp"
-    app:cardBackgroundColor="#CC1E1E24"
-    app:cardCornerRadius="8dp"
-    app:cardElevation="12dp">
+    android:orientation="vertical"
+    android:paddingHorizontal="12dp">
 
-    <LinearLayout
+    <!-- Compact Non-Obstructive Incoming Call / Message Banner During Navigation -->
+    <androidx.cardview.widget.CardView
+        android:id="@+id/cardNavNotificationBanner"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:orientation="vertical"
-        android:padding="10dp">
+        android:layout_marginBottom="6dp"
+        android:visibility="gone"
+        app:cardBackgroundColor="#E6141A2B"
+        app:cardCornerRadius="14dp"
+        app:cardElevation="10dp">
 
-        <!-- Header Row with Expand/Collapse Toggle -->
         <LinearLayout
-            android:id="@+id/headerLayout"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:gravity="center_vertical"
-            android:orientation="horizontal">
+            android:orientation="horizontal"
+            android:paddingHorizontal="12dp"
+            android:paddingVertical="8dp">
 
-            <TextView
+            <ImageView
+                android:id="@+id/ivNavBannerAppIcon"
+                android:layout_width="28dp"
+                android:layout_height="28dp"
+                android:background="@drawable/bg_visteon_circle_purple"
+                android:padding="6dp"
+                android:src="@drawable/ic_visteon_notif"
+                app:tint="@color/white" />
+
+            <LinearLayout
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
+                android:layout_marginStart="10dp"
                 android:layout_weight="1"
-                android:fontFamily="monospace"
-                android:text="VISTEON TELEMETRY HUD"
-                android:textColor="#00E5FF"
-                android:textSize="12sp"
-                android:textStyle="bold" />
+                android:orientation="vertical">
 
-            <TextView
-                android:id="@+id/tvToggleState"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:background="#33FFFFFF"
-                android:fontFamily="monospace"
-                android:paddingHorizontal="6dp"
-                android:paddingVertical="2dp"
-                android:text="COLLAPSE [-]"
-                android:textColor="#FFFFFF"
-                android:textSize="10sp" />
+                <TextView
+                    android:id="@+id/tvNavBannerTitle"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:ellipsize="end"
+                    android:maxLines="1"
+                    android:textColor="@color/white"
+                    android:textSize="12sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:id="@+id/tvNavBannerSubtitle"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:ellipsize="end"
+                    android:maxLines="1"
+                    android:textColor="#CBD5E1"
+                    android:textSize="11sp" />
+            </LinearLayout>
+
+            <ImageButton
+                android:id="@+id/btnNavBannerDismiss"
+                android:layout_width="32dp"
+                android:layout_height="32dp"
+                android:background="?attr/selectableItemBackgroundBorderless"
+                android:contentDescription="Dismiss notification"
+                android:padding="6dp"
+                android:src="@drawable/ic_visteon_close"
+                app:tint="#9BA7C0" />
         </LinearLayout>
+    </androidx.cardview.widget.CardView>
 
-        <!-- Collapsible Content Section -->
+    <!-- Developer-Only Collapsible Telemetry HUD (hidden unless Developer Mode is ON) -->
+    <androidx.cardview.widget.CardView
+        android:id="@+id/visteonDiagnosticsCard"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        app:cardBackgroundColor="#CC1E1E24"
+        app:cardCornerRadius="8dp"
+        app:cardElevation="12dp">
+
         <LinearLayout
-            android:id="@+id/telemetryContentLayout"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="6dp"
-            android:orientation="vertical">
+            android:orientation="vertical"
+            android:padding="10dp">
 
-            <TextView
-                android:id="@+id/tvStatus"
+            <LinearLayout
+                android:id="@+id/headerLayout"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:fontFamily="monospace"
-                android:text="Status: IDLE"
-                android:textColor="#FFFFFF"
-                android:textSize="11sp" />
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
 
-            <TextView
-                android:id="@+id/tvDestination"
+                <TextView
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:fontFamily="monospace"
+                    android:text="VISTEON TELEMETRY HUD"
+                    android:textColor="#00E5FF"
+                    android:textSize="12sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:id="@+id/tvToggleState"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:background="#33FFFFFF"
+                    android:fontFamily="monospace"
+                    android:paddingHorizontal="6dp"
+                    android:paddingVertical="2dp"
+                    android:text="COLLAPSE [-]"
+                    android:textColor="#FFFFFF"
+                    android:textSize="10sp" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:id="@+id/telemetryContentLayout"
                 android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:fontFamily="monospace"
-                android:text="Destination: --"
-                android:textColor="#80D8FF"
-                android:textSize="11sp" />
-
-            <TextView
-                android:id="@+id/tvManeuver"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:fontFamily="monospace"
-                android:text="Maneuver: --"
-                android:textColor="#FFD54F"
-                android:textSize="11sp" />
-
-            <TextView
-                android:id="@+id/tvStepDistance"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:fontFamily="monospace"
-                android:text="Turn Dist: --"
-                android:textColor="#81C784"
-                android:textSize="11sp" />
-
-            <TextView
-                android:id="@+id/tvStreet"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:fontFamily="monospace"
-                android:text="Current Rd: --"
-                android:textColor="#FFFFFF"
-                android:textSize="11sp" />
-
-            <TextView
-                android:id="@+id/tvInstruction"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:fontFamily="monospace"
-                android:text="Next Rd: --"
-                android:textColor="#B0BEC5"
-                android:textSize="11sp" />
-
-            <TextView
-                android:id="@+id/tvRemaining"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:fontFamily="monospace"
-                android:text="Remaining: --"
-                android:textColor="#64B5F6"
-                android:textSize="11sp" />
-
-            <TextView
-                android:id="@+id/tvEta"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:fontFamily="monospace"
-                android:text="ETA: --"
-                android:textColor="#BA68C8"
-                android:textSize="11sp" />
-
-            <TextView
-                android:id="@+id/tvGps"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:fontFamily="monospace"
-                android:text="GPS: --"
-                android:textColor="#90A4AE"
-                android:textSize="11sp" />
-
-            <TextView
-                android:id="@+id/tvTimestamp"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:fontFamily="monospace"
-                android:text="Updated: --"
-                android:textColor="#78909C"
-                android:textSize="10sp" />
-
-            <!-- Compact Day 5A Diagnostic Notification / Call Preview -->
-            <TextView
-                android:id="@+id/tvNotifOverlayPreview"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="4dp"
-                android:background="#44263238"
-                android:ellipsize="end"
-                android:fontFamily="monospace"
-                android:maxLines="2"
-                android:padding="4dp"
-                android:textColor="#FFEB3B"
-                android:textSize="10sp"
-                android:visibility="gone" />
-
-            <!-- Developer-Only Trigger to Test Off-Route and Valhalla Rerouting -->
-            <Button
-                android:id="@+id/btnSimulateOffRoute"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="8dp"
-                android:minHeight="48dp"
-                android:backgroundTint="#D32F2F"
-                android:fontFamily="monospace"
-                android:gravity="center"
-                android:insetTop="0dp"
-                android:insetBottom="0dp"
-                android:maxLines="1"
-                android:paddingHorizontal="12dp"
-                android:paddingVertical="8dp"
-                android:text="[TEST] SIMULATE OFF-ROUTE"
-                android:textColor="#FFFFFF"
-                android:textSize="11sp"
-                android:visibility="gone" />
-
-            <!-- Debug-Only Shortcut to In-Place BLE Diagnostics Overlay -->
-            <Button
-                android:id="@+id/btnOpenBleDiagnostics"
-                android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="6dp"
-                android:minHeight="48dp"
-                android:backgroundTint="#1565C0"
-                android:fontFamily="monospace"
-                android:gravity="center"
-                android:insetTop="0dp"
-                android:insetBottom="0dp"
-                android:maxLines="1"
-                android:paddingHorizontal="12dp"
-                android:paddingVertical="8dp"
-                android:text="[DEBUG] BT DIAGNOSTICS"
-                android:textColor="#FFFFFF"
-                android:textSize="11sp"
-                android:visibility="gone" />
+                android:orientation="vertical">
+
+                <TextView
+                    android:id="@+id/tvStatus"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:fontFamily="monospace"
+                    android:text="Status: IDLE"
+                    android:textColor="#FFFFFF"
+                    android:textSize="11sp" />
+
+                <TextView
+                    android:id="@+id/tvDestination"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:fontFamily="monospace"
+                    android:text="Destination: --"
+                    android:textColor="#80D8FF"
+                    android:textSize="11sp" />
+
+                <TextView
+                    android:id="@+id/tvManeuver"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:fontFamily="monospace"
+                    android:text="Maneuver: --"
+                    android:textColor="#FFD54F"
+                    android:textSize="11sp" />
+
+                <TextView
+                    android:id="@+id/tvStepDistance"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:fontFamily="monospace"
+                    android:text="Turn Dist: --"
+                    android:textColor="#81C784"
+                    android:textSize="11sp" />
+
+                <TextView
+                    android:id="@+id/tvStreet"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:fontFamily="monospace"
+                    android:text="Current Rd: --"
+                    android:textColor="#FFFFFF"
+                    android:textSize="11sp" />
+
+                <TextView
+                    android:id="@+id/tvInstruction"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:fontFamily="monospace"
+                    android:text="Next Rd: --"
+                    android:textColor="#B0BEC5"
+                    android:textSize="11sp" />
+
+                <TextView
+                    android:id="@+id/tvRemaining"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:fontFamily="monospace"
+                    android:text="Remaining: --"
+                    android:textColor="#64B5F6"
+                    android:textSize="11sp" />
+
+                <TextView
+                    android:id="@+id/tvEta"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:fontFamily="monospace"
+                    android:text="ETA: --"
+                    android:textColor="#BA68C8"
+                    android:textSize="11sp" />
+
+                <TextView
+                    android:id="@+id/tvGps"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:fontFamily="monospace"
+                    android:text="GPS: --"
+                    android:textColor="#90A4AE"
+                    android:textSize="11sp" />
+
+                <TextView
+                    android:id="@+id/tvTimestamp"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:fontFamily="monospace"
+                    android:text="Updated: --"
+                    android:textColor="#78909C"
+                    android:textSize="10sp" />
+
+                <TextView
+                    android:id="@+id/tvNotifOverlayPreview"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="4dp"
+                    android:background="#44263238"
+                    android:ellipsize="end"
+                    android:fontFamily="monospace"
+                    android:maxLines="2"
+                    android:padding="4dp"
+                    android:textColor="#FFEB3B"
+                    android:textSize="10sp"
+                    android:visibility="gone" />
+
+                <Button
+                    android:id="@+id/btnSimulateOffRoute"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="8dp"
+                    android:minHeight="48dp"
+                    android:backgroundTint="#D32F2F"
+                    android:fontFamily="monospace"
+                    android:gravity="center"
+                    android:insetTop="0dp"
+                    android:insetBottom="0dp"
+                    android:maxLines="1"
+                    android:paddingHorizontal="12dp"
+                    android:paddingVertical="8dp"
+                    android:text="[TEST] SIMULATE OFF-ROUTE"
+                    android:textColor="#FFFFFF"
+                    android:textSize="11sp"
+                    android:visibility="gone" />
+
+                <Button
+                    android:id="@+id/btnOpenBleDiagnostics"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="6dp"
+                    android:minHeight="48dp"
+                    android:backgroundTint="#1565C0"
+                    android:fontFamily="monospace"
+                    android:gravity="center"
+                    android:insetTop="0dp"
+                    android:insetBottom="0dp"
+                    android:maxLines="1"
+                    android:paddingHorizontal="12dp"
+                    android:paddingVertical="8dp"
+                    android:text="[DEBUG] DIAGNOSTICS"
+                    android:textColor="#FFFFFF"
+                    android:textSize="11sp"
+                    android:visibility="gone" />
+            </LinearLayout>
         </LinearLayout>
-    </LinearLayout>
-</androidx.cardview.widget.CardView>
+    </androidx.cardview.widget.CardView>
+</LinearLayout>

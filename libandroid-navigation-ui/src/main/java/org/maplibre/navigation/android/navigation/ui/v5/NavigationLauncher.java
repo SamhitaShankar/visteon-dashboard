@@ -5,6 +5,7 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.preference.PreferenceManager;
+import androidx.annotation.Nullable;
 
 import org.maplibre.navigation.android.navigation.ui.v5.route.NavigationRoute;
 import org.maplibre.navigation.core.models.DirectionsRoute;
@@ -56,10 +57,18 @@ public class NavigationLauncher {
    * @param context to retrieve {@link SharedPreferences}
    * @return {@link DirectionsRoute} stored when launching
    */
+  @Nullable
   static DirectionsRoute extractRoute(Context context) {
     SharedPreferences preferences = PreferenceManager.getDefaultSharedPreferences(context);
     String directionsRouteJson = preferences.getString(NavigationConstants.NAVIGATION_VIEW_ROUTE_KEY, "");
-    return DirectionsRoute.fromJson(directionsRouteJson);
+    if (directionsRouteJson == null || directionsRouteJson.trim().isEmpty()) {
+      return null;
+    }
+    try {
+      return DirectionsRoute.fromJson(directionsRouteJson);
+    } catch (RuntimeException exception) {
+      return null;
+    }
   }
 
   static void cleanUpPreferences(Context context) {

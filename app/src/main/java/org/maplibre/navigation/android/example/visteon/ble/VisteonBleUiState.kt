@@ -20,7 +20,8 @@ data class BleScanDevice(
     val rssi: Int,
     val hasVisteonService: Boolean,
     val isAuthorized: Boolean,
-    val lastSeenMs: Long
+    val lastSeenMs: Long,
+    val isBonded: Boolean = false
 )
 
 data class BleCounters(
@@ -47,11 +48,15 @@ data class VisteonBleUiState(
     val negotiatedMtu: Int = VisteonBleConstants.DEFAULT_MTU,
     val attPayloadSize: Int = VisteonBleConstants.MIN_ATT_PAYLOAD_BYTES,
     val scanResults: List<BleScanDevice> = emptyList(),
+    val bondedDevices: List<BleScanDevice> = emptyList(),
     val authorizedAddresses: Set<String> = emptySet(),
     val counters: BleCounters = BleCounters(),
     val latestOutgoingTelemetryJson: String? = null,
     val latestOutgoingPacketCount: Int = 0,
     val lastStatusBanner: String = "BLE idle (hardware optional)",
+    val lastErrorMessage: String? = null,
+    val lastAttemptedAddress: String? = null,
+    val lastAttemptedName: String? = null,
     val commandLogs: List<String> = emptyList(),
     val diagnosticLogs: List<String> = emptyList(),
     val loopbackLastSummary: String? = null,

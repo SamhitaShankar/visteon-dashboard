@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+
+    <!-- Dark variant keeps light status bar icons over near-black background -->
+    <style name="VisteonTheme" parent="Theme.MaterialComponents.DayNight.NoActionBar">
+        <item name="colorPrimary">@color/visteon_accent_purple</item>
+        <item name="colorPrimaryVariant">@color/visteon_accent_purple_dark</item>
+        <item name="colorOnPrimary">@color/white</item>
+        <item name="colorSecondary">@color/visteon_nav_blue</item>
+        <item name="colorOnSecondary">@color/white</item>
+        <item name="android:colorBackground">@color/visteon_bg_primary</item>
+        <item name="colorSurface">@color/visteon_surface_card</item>
+        <item name="colorOnSurface">@color/visteon_text_primary</item>
+        <item name="android:statusBarColor">@color/visteon_bg_primary</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:windowLightNavigationBar" xmlns:tools="http://schemas.android.com/tools" tools:targetApi="27">false</item>
+        <item name="android:navigationBarColor">@color/visteon_bg_nav_bar</item>
+        <item name="android:textColorPrimary">@color/visteon_text_primary</item>
+        <item name="android:textColorSecondary">@color/visteon_text_secondary</item>
+    </style>
+
+</resources>

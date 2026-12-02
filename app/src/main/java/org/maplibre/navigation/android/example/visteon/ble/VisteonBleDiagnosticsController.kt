@@ -25,7 +25,9 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import org.maplibre.navigation.android.example.BuildConfig
+import org.maplibre.navigation.android.example.R
 import org.maplibre.navigation.android.example.databinding.ActivityVisteonBleDiagnosticsBinding
+import org.maplibre.navigation.android.example.visteon.bridge.VisteonNavigationBridge
 import org.maplibre.navigation.android.example.visteon.classic.ClassicDeviceAdapter
 import org.maplibre.navigation.android.example.visteon.classic.RfcommVerificationReport
 import org.maplibre.navigation.android.example.visteon.comm.DashboardConnectionState
@@ -37,18 +39,28 @@ import org.maplibre.navigation.android.example.visteon.media.MediaPlaybackState
 import org.maplibre.navigation.android.example.visteon.media.VisteonMediaManager
 import org.maplibre.navigation.android.example.visteon.media.VisteonMediaState
 import org.maplibre.navigation.android.example.visteon.media.VisteonNotificationListenerService
+import org.maplibre.navigation.android.example.visteon.model.VisteonNavigationState
 import org.maplibre.navigation.android.example.visteon.notifications.NotificationEventType
 import org.maplibre.navigation.android.example.visteon.notifications.NotificationPrivacyMode
 import org.maplibre.navigation.android.example.visteon.notifications.NotificationSoundMode
 import org.maplibre.navigation.android.example.visteon.notifications.SupportedAppCategory
 import org.maplibre.navigation.android.example.visteon.notifications.VisteonNotificationManager
+import org.maplibre.navigation.android.example.visteon.settings.VisteonAppPreferences
+import java.text.SimpleDateFormat
+import java.util.Date
 import java.util.Locale
+
+enum class DeveloperDiagnosticsCategory(val title: String) {
+    ALL("All Diagnostics"),
+    NAVIGATION("Navigation Diagnostics"),
+    BLUETOOTH("Bluetooth Diagnostics"),
+    MUSIC("Music Diagnostics"),
+    NOTIFICATION("Notification Diagnostics")
+}
 
 /**
  * Shared ViewBinding controller driving both [VisteonBleDiagnosticsActivity] and
- * [VisteonBleDiagnosticsDialogFragment] across both transports:
- * - Bluetooth Classic RFCOMM (primary default)
- * - BLE GATT (alternative)
+ * [VisteonBleDiagnosticsDialogFragment] across all 4 Developer Diagnostics categories.
  */
 class VisteonBleDiagnosticsController(
     private val context: Context,
@@ -56,7 +68,10 @@ class VisteonBleDiagnosticsController(
     private val lifecycleOwner: LifecycleOwner,
     private val onRequestPermissions: () -> Unit,
     private val onRequestBluetoothEnable: () -> Unit,
-    private val onCloseRequested: (() -> Unit)? = null
+    private val onCloseRequested: (() -> Unit)? = null,
+    private val onBackRequested: (() -> Unit)? = null,
+    private val initialCategory: DeveloperDiagnosticsCategory = DeveloperDiagnosticsCategory.ALL,
+    private val entryMode: DiagnosticEntryMode = DiagnosticEntryPolicy.resolveEntryMode(null, initialCategory)
 ) : DefaultLifecycleObserver {
 
     private lateinit var bleDeviceAdapter: BleScanDeviceAdapter
@@ -65,8 +80,10 @@ class VisteonBleDiagnosticsController(
     private var receiverRegistered = false
     private var isUpdatingTransportUi = false
     private var isUpdatingNotifUi = false
+    private var isUpdatingNavDevUi = false
     private var isTrackingSeekBar = false
     private var observeJob: Job? = null
+    private var currentCategory: DeveloperDiagnosticsCategory = initialCategory
 
     private val bluetoothStateReceiver = object : BroadcastReceiver() {
         override fun onReceive(ctx: Context?, intent: Intent?) {
@@ -81,11 +98,104 @@ class VisteonBleDiagnosticsController(
         VisteonCommCoordinator.init(context)
         lifecycleOwner.lifecycle.addObserver(this)
         setupDeviceLists()
+        setupCategoryNavigation()
         setupControls()
+        setupNavigationDiagnosticsControls()
         setupMediaDiagnosticsControls()
         setupNotificationDiagnosticsControls()
         setupDebugLoopbackControls()
+        applyCategoryFilter(currentCategory)
         observeCommState()
+    }
+
+    private fun setupCategoryNavigation() {
+        binding.btnBackDiagnostics.setOnClickListener {
+            onBackRequested?.invoke() ?: onCloseRequested?.invoke()
+        }
+
+        binding.btnDiagCatAll.setOnClickListener { applyCategoryFilter(DeveloperDiagnosticsCategory.ALL) }
+        binding.btnDiagCatNav.setOnClickListener { applyCategoryFilter(DeveloperDiagnosticsCategory.NAVIGATION) }
+        binding.btnDiagCatBt.setOnClickListener { applyCategoryFilter(DeveloperDiagnosticsCategory.BLUETOOTH) }
+        binding.btnDiagCatMusic.setOnClickListener { applyCategoryFilter(DeveloperDiagnosticsCategory.MUSIC) }
+        binding.btnDiagCatNotif.setOnClickListener { applyCategoryFilter(DeveloperDiagnosticsCategory.NOTIFICATION) }
+    }
+
+    private fun applyCategoryFilter(category: DeveloperDiagnosticsCategory) {
+        currentCategory = if (entryMode == DiagnosticEntryMode.SINGLE_CATEGORY &&
+            category == DeveloperDiagnosticsCategory.ALL
+        ) {
+            initialCategory
+        } else {
+            category
+        }
+
+        val ui = VisteonCommCoordinator.uiState.value
+        val plan = DiagnosticEntryPolicy.resolveVisibility(
+            entryMode = entryMode,
+            selectedCategory = currentCategory,
+            transport = ui.selectedTransport,
+            isDebug = BuildConfig.DEBUG
+        )
+
+        binding.tvHeaderTitle.text = plan.headerTitle
+        binding.hsvDiagCategories.visibility = if (plan.showCategorySelector) View.VISIBLE else View.GONE
+        binding.btnBackDiagnostics.visibility = if (plan.showBackButton && onBackRequested != null) View.VISIBLE else View.GONE
+        binding.btnCloseDiagnostics.visibility = if (plan.showCloseButton && onCloseRequested != null) View.VISIBLE else View.GONE
+
+        val activeBg = ContextCompat.getColor(context, R.color.visteon_accent_purple)
+        val inactiveBg = Color.TRANSPARENT
+        val activeText = ContextCompat.getColor(context, R.color.white)
+        val inactiveText = ContextCompat.getColor(context, R.color.visteon_text_primary)
+        val pillMap = listOf(
+            binding.btnDiagCatAll to DeveloperDiagnosticsCategory.ALL,
+            binding.btnDiagCatNav to DeveloperDiagnosticsCategory.NAVIGATION,
+            binding.btnDiagCatBt to DeveloperDiagnosticsCategory.BLUETOOTH,
+            binding.btnDiagCatMusic to DeveloperDiagnosticsCategory.MUSIC,
+            binding.btnDiagCatNotif to DeveloperDiagnosticsCategory.NOTIFICATION
+        )
+        pillMap.forEach { (btn, cat) ->
+            val selected = cat == currentCategory
+            btn.setBackgroundColor(if (selected) activeBg else inactiveBg)
+            btn.setTextColor(if (selected) activeText else inactiveText)
+        }
+
+        binding.cardNavDiagnostics.visibility = if (plan.showNavDiagnostics) View.VISIBLE else View.GONE
+        binding.cardNavTelemetryJson.visibility = if (plan.showNavTelemetryJson) View.VISIBLE else View.GONE
+        binding.cardBluetoothConnection.visibility = if (plan.showBluetoothConnection) View.VISIBLE else View.GONE
+        binding.cardClassicDevices.visibility = if (plan.showClassicDevices) View.VISIBLE else View.GONE
+        binding.cardBleDevices.visibility = if (plan.showBleDevices) View.VISIBLE else View.GONE
+        binding.cardCounters.visibility = if (plan.showCounters) View.VISIBLE else View.GONE
+        binding.cardCommandLogs.visibility = if (plan.showCommandLogs) View.VISIBLE else View.GONE
+        binding.cardDiagnosticLogs.visibility = if (plan.showDiagnosticLogs) View.VISIBLE else View.GONE
+        binding.cardLoopbackTest.visibility = if (plan.showLoopbackTest) View.VISIBLE else View.GONE
+        binding.cardMediaDiagnostics.visibility = if (plan.showMediaDiagnostics) View.VISIBLE else View.GONE
+        binding.cardNotificationsDiagnostics.visibility = if (plan.showNotificationsDiagnostics) View.VISIBLE else View.GONE
+    }
+
+    private fun setupNavigationDiagnosticsControls() {
+        binding.switchDevSimulateNav.setOnCheckedChangeListener { _, checked ->
+            if (!isUpdatingNavDevUi) {
+                VisteonAppPreferences.setSimulateNavigationEnabled(checked)
+            }
+        }
+        binding.btnNavDiagSimOffRoute.setOnClickListener {
+            val nav = VisteonNavigationBridge.navigationState.value
+            if (nav.isNavigating && nav.isSimulated) {
+                VisteonNavigationBridge.triggerSimulatedOffRoute()
+                Toast.makeText(context, "Simulated off-route triggered", Toast.LENGTH_SHORT).show()
+            } else {
+                Toast.makeText(context, "Start simulated navigation first", Toast.LENGTH_SHORT).show()
+            }
+        }
+        binding.btnNavDiagVerifyProtocol.setOnClickListener {
+            if (VisteonCommCoordinator.uiState.value.selectedTransport == VisteonTransportType.BLUETOOTH_CLASSIC_RFCOMM) {
+                val report = VisteonCommCoordinator.runClassicVerificationSuite()
+                Toast.makeText(context, "RFCOMM Nav Protocol: ${if (report?.overallPassed == true) "PASS" else "FAIL"}", Toast.LENGTH_SHORT).show()
+            } else {
+                val report = VisteonCommCoordinator.runBleProtocolVerificationSuite()
+                Toast.makeText(context, "BLE Nav Protocol (MTU 23 & 247): ${if (report?.overallPassed == true) "PASS" else "FAIL"}", Toast.LENGTH_SHORT).show()
+            }
+        }
     }
 
     override fun onStart(owner: LifecycleOwner) {
@@ -371,6 +481,23 @@ class VisteonBleDiagnosticsController(
                     }
                 }
                 launch {
+                    VisteonNavigationBridge.navigationState.collect { navState ->
+                        renderNavDiagnosticsPanel(navState)
+                    }
+                }
+                launch {
+                    VisteonAppPreferences.settings.collect { appSettings ->
+                        isUpdatingNavDevUi = true
+                        try {
+                            if (binding.switchDevSimulateNav.isChecked != appSettings.simulateNavigationEnabled) {
+                                binding.switchDevSimulateNav.isChecked = appSettings.simulateNavigationEnabled
+                            }
+                        } finally {
+                            isUpdatingNavDevUi = false
+                        }
+                    }
+                }
+                launch {
                     VisteonCommCoordinator.uiState
                         .map { it.mediaState }
                         .distinctUntilChanged()
@@ -386,6 +513,45 @@ class VisteonBleDiagnosticsController(
                 }
             }
         }
+    }
+
+    private fun renderNavDiagnosticsPanel(nav: VisteonNavigationState) {
+        binding.tvNavDiagActiveBadge.text = if (nav.isNavigating) "Navigation Active" else "Navigation Inactive"
+        binding.tvNavDiagActiveBadge.setTextColor(
+            Color.parseColor(if (nav.isNavigating) "#22C55E" else "#94A3B8")
+        )
+        binding.tvNavDiagModeBadge.text = when {
+            nav.isNavigating && nav.isSimulated -> "Simulated GPS"
+            nav.isNavigating -> "Real GPS"
+            else -> "Standby"
+        }
+
+        val timeFmt = SimpleDateFormat("HH:mm:ss.SSS", Locale.US)
+        val lanesDesc = nav.laneGuidance?.takeIf { it.isNotEmpty() }?.joinToString(" ") { lane ->
+            val arrows = lane.indications.joinToString("/")
+            val recommended = lane.active == true || (lane.active == null && lane.valid == true)
+            if (recommended) "[$arrows*]" else "($arrows)"
+        } ?: "--"
+        val gpsDesc = if (nav.currentLatitude != null && nav.currentLongitude != null) {
+            String.format(Locale.US, "%.5f, %.5f", nav.currentLatitude, nav.currentLongitude)
+        } else "--"
+        val speedDesc = nav.currentSpeedKmh?.let { String.format(Locale.US, "%.1f km/h", it) } ?: "--"
+        val bearingDesc = nav.currentBearing?.let { String.format(Locale.US, "%.0f°", it) } ?: "--"
+
+        binding.tvNavDiagDetails.text = buildString {
+            appendLine("Instruction:  ${nav.instructionText ?: "--"}")
+            appendLine("Maneuver:     ${nav.maneuverTypeRaw ?: nav.maneuverType?.name ?: "--"} / ${nav.maneuverModifierRaw ?: nav.maneuverModifier?.name ?: "--"}")
+            appendLine("Current Road: ${nav.upcomingStreetName ?: "--"}")
+            appendLine("Next Step:    ${nav.formattedStepDistance ?: "--"} (${nav.stepDistanceRemainingMeters?.let { String.format(Locale.US, "%.0f m", it) } ?: "--"})")
+            appendLine("Remaining:    ${nav.formattedRouteDistance ?: "--"} | ${nav.formattedRouteDuration ?: "--"}")
+            appendLine("ETA:          ${nav.formattedEstimatedArrivalTime ?: "--"}")
+            appendLine("Destination:  ${nav.destinationName ?: "--"}")
+            appendLine("Roundabout:   ${nav.roundaboutExitNumber?.let { "Exit $it" } ?: "--"} | Lanes: $lanesDesc")
+            appendLine("Flags:        Rerouting=${nav.isRerouting} | Arrived=${nav.hasArrived} | Muted=${nav.isVoiceMuted ?: "--"}")
+            appendLine("GPS / Motion: $gpsDesc | $speedDesc | Brg $bearingDesc")
+            append("Updated:      ${timeFmt.format(Date(nav.timestampMs))}")
+        }
+        binding.btnNavDiagSimOffRoute.isEnabled = nav.isNavigating && nav.isSimulated
     }
 
     private fun renderState(ui: VisteonCommUiState) {
@@ -693,7 +859,8 @@ class VisteonBleDiagnosticsController(
 
     private fun renderClassicPanel(ui: VisteonCommUiState) {
         val cs = ui.classicState
-        binding.cardClassicDevices.visibility = View.VISIBLE
+        val showBt = currentCategory == DeveloperDiagnosticsCategory.ALL || currentCategory == DeveloperDiagnosticsCategory.BLUETOOTH
+        binding.cardClassicDevices.visibility = if (showBt) View.VISIBLE else View.GONE
         binding.cardBleDevices.visibility = View.GONE
 
         binding.tvConnectionState.text = "Physical RFCOMM State: ${cs.connectionState.name}"
@@ -727,8 +894,9 @@ class VisteonBleDiagnosticsController(
 
     private fun renderBlePanel(ui: VisteonCommUiState) {
         val bs = ui.bleState
+        val showBt = currentCategory == DeveloperDiagnosticsCategory.ALL || currentCategory == DeveloperDiagnosticsCategory.BLUETOOTH
         binding.cardClassicDevices.visibility = View.GONE
-        binding.cardBleDevices.visibility = View.VISIBLE
+        binding.cardBleDevices.visibility = if (showBt) View.VISIBLE else View.GONE
 
         binding.tvConnectionState.text = "Physical BLE State: ${bs.connectionState.name}"
         val capText = bs.deviceInfo?.let {

@@ -37,6 +37,9 @@ data class BluetoothClassicUiState(
     val selectedDeviceAuthorized: Boolean = false,
     val counters: ClassicCounters = ClassicCounters(),
     val lastStatusBanner: String = "Bluetooth Classic idle (hardware optional)",
+    val lastErrorMessage: String? = null,
+    val lastAttemptedAddress: String? = null,
+    val lastAttemptedName: String? = null,
     val loopbackLastSummary: String? = null,
     val verificationReport: RfcommVerificationReport? = null
 )

@@ -37,11 +37,15 @@ import org.maplibre.navigation.android.navigation.ui.v5.SoundButton;
 import org.maplibre.navigation.android.navigation.ui.v5.ThemeSwitcher;
 import org.maplibre.navigation.android.navigation.ui.v5.instruction.maneuver.ManeuverView;
 import org.maplibre.navigation.android.navigation.ui.v5.instruction.turnlane.TurnLaneAdapter;
+import org.maplibre.navigation.android.navigation.ui.v5.instruction.turnlane.TurnLaneResolver;
 import org.maplibre.navigation.android.navigation.ui.v5.listeners.InstructionListListener;
 import org.maplibre.navigation.core.models.BannerComponents;
 import org.maplibre.navigation.core.models.BannerInstructions;
 import org.maplibre.navigation.core.models.BannerText;
 import org.maplibre.navigation.core.models.LegStep;
+
+import java.util.Collections;
+import java.util.List;
 
 import org.maplibre.navigation.android.navigation.ui.v5.R;
 
@@ -99,6 +103,9 @@ public class InstructionView extends RelativeLayout implements LifecycleObserver
   private Animation rerouteSlideUpTop;
   private Animation rerouteSlideDownTop;
   private LegStep currentStep;
+  private BannerText currentBannerSubText;
+  private String currentManeuverModifier;
+  private RouteProgress latestRouteProgress;
   private NavigationViewModel navigationViewModel;
   private InstructionListListener instructionListListener;
 
@@ -180,10 +187,12 @@ public class InstructionView extends RelativeLayout implements LifecycleObserver
       @Override
       public void onChanged(@Nullable BannerInstructionModel model) {
         if (model != null) {
-          updateManeuverView(model.retrievePrimaryManeuverType(), model.retrievePrimaryManeuverModifier(),
+          currentBannerSubText = model.retrieveSubBannerText();
+          currentManeuverModifier = model.retrievePrimaryManeuverModifier();
+          updateManeuverView(model.retrievePrimaryManeuverType(), currentManeuverModifier,
             model.retrievePrimaryRoundaboutAngle(), model.retrieveDrivingSide());
           updateDataFromBannerText(model.retrievePrimaryBannerText(), model.retrieveSecondaryBannerText());
-          updateSubStep(model.retrieveSubBannerText(), model.retrievePrimaryManeuverType());
+          updateSubStep(currentBannerSubText, currentManeuverModifier);
         }
       }
     });
@@ -253,11 +262,13 @@ public class InstructionView extends RelativeLayout implements LifecycleObserver
         return;
       }
       BannerText primary = instructions.getPrimary();
-      String primaryManeuverModifier = primary.getModifier().getText();
-      String drivingSide = currentStep.getDrivingSide();
+      String primaryManeuverModifier = primary.getModifier() == null ? null : primary.getModifier().getText();
+      String drivingSide = currentStep != null ? currentStep.getDrivingSide() : null;
+      currentBannerSubText = instructions.getSub();
+      currentManeuverModifier = primaryManeuverModifier;
       updateManeuverView(primary.getType().getText(), primaryManeuverModifier, primary.getDegrees(), drivingSide);
       updateDataFromBannerText(primary, instructions.getSecondary());
-      updateSubStep(instructions.getSub(), primaryManeuverModifier);
+      updateSubStep(currentBannerSubText, primaryManeuverModifier);
     }
   }
 
@@ -582,6 +593,7 @@ public class InstructionView extends RelativeLayout implements LifecycleObserver
 
   private void updateSubStep(BannerText subText, String primaryManeuverModifier) {
     if (shouldShowSubStep(subText)) {
+      hideTurnLanes();
       String maneuverType = subText.getType().getText();
       String maneuverModifier = subText.getModifier() == null ? null : subText.getModifier().getText();
       subManeuverView.setManeuverTypeAndModifier(maneuverType, maneuverModifier);
@@ -589,7 +601,7 @@ public class InstructionView extends RelativeLayout implements LifecycleObserver
       if (roundaboutAngle != null) {
         subManeuverView.setRoundaboutAngle(roundaboutAngle.floatValue());
       }
-      String drivingSide = currentStep.getDrivingSide();
+      String drivingSide = currentStep != null ? currentStep.getDrivingSide() : null;
       subManeuverView.setDrivingSide(drivingSide);
       InstructionLoader instructionLoader = createInstructionLoader(subStepText, subText);
       if (instructionLoader != null) {
@@ -601,10 +613,23 @@ public class InstructionView extends RelativeLayout implements LifecycleObserver
       hideSubLayout();
     }
 
-    if (shouldShowTurnLanes(subText, primaryManeuverModifier)) {
-      turnLaneAdapter.addTurnLanes(subText.getComponents(), primaryManeuverModifier);
+    updateTurnLanes(latestRouteProgress, subText, primaryManeuverModifier);
+  }
+
+  private void updateTurnLanes(@Nullable RouteProgress routeProgress,
+                               @Nullable BannerText subText,
+                               @Nullable String primaryManeuverModifier) {
+    if (subStepLayout.getVisibility() == VISIBLE) {
+      hideTurnLanes();
+      return;
+    }
+    List<BannerComponents> lanes = TurnLaneResolver.resolveTurnLanes(routeProgress, subText);
+    if (!lanes.isEmpty()) {
+      String effectiveModifier = TurnLaneResolver.resolveEffectiveModifier(primaryManeuverModifier, routeProgress);
+      turnLaneAdapter.addTurnLanes(lanes, effectiveModifier);
       showTurnLanes();
     } else {
+      turnLaneAdapter.addTurnLanes(Collections.emptyList(), "");
       hideTurnLanes();
     }
   }
@@ -695,12 +720,14 @@ public class InstructionView extends RelativeLayout implements LifecycleObserver
   }
 
   private void updateDataFromInstruction(InstructionModel model) {
+    latestRouteProgress = model.retrieveProgress();
     updateDistanceText(model);
     updateInstructionList(model);
-    if (newStep(model.retrieveProgress())) {
-      LegStep upComingStep = model.retrieveProgress().getCurrentLegProgress().getUpComingStep();
+    if (newStep(latestRouteProgress)) {
+      LegStep upComingStep = latestRouteProgress.getCurrentLegProgress().getUpComingStep();
       ImageCreator.getInstance().prefetchImageCache(upComingStep);
     }
+    updateTurnLanes(latestRouteProgress, currentBannerSubText, currentManeuverModifier);
   }
 
   /**

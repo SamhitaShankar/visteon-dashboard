@@ -16,6 +16,23 @@
         app:layout_constraintStart_toStartOf="parent"
         app:layout_constraintTop_toTopOf="parent"/>
 
+    <com.google.android.material.floatingactionbutton.FloatingActionButton
+        android:id="@+id/btnReturnHome"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginStart="16dp"
+        android:layout_marginBottom="88dp"
+        android:contentDescription="Return to Home"
+        app:backgroundTint="@color/visteon_surface_card"
+        app:borderWidth="0dp"
+        app:elevation="6dp"
+        app:fabCustomSize="44dp"
+        app:layout_constraintBottom_toBottomOf="parent"
+        app:layout_constraintStart_toStartOf="parent"
+        app:maxImageSize="22dp"
+        app:srcCompat="@drawable/ic_visteon_home"
+        app:tint="@color/visteon_text_primary" />
+
     <FrameLayout
         android:id="@+id/visteonDiagnosticsContainer"
         android:layout_width="match_parent"

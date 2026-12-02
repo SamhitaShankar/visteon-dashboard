@@ -49,7 +49,7 @@ object VisteonNotificationManager : VisteonNotificationListenerService.Notificat
     private var prefsStore: VisteonNotificationPreferencesStore? = null
     private val extractor = NotificationExtractor()
     private val activeSystemKeysById = HashMap<String, String>() // eventId -> systemKeyHash
-    private val rawSystemHistoryBuffer = ArrayDeque<VisteonNotificationEvent>() // capped at MAX_HISTORY_ENTRIES
+    private val historyStore = NotificationHistoryStore(MAX_HISTORY_ENTRIES)
 
     private var messageExpiryJob: Job? = null
     private var callExpiryJob: Job? = null
@@ -130,26 +130,8 @@ object VisteonNotificationManager : VisteonNotificationListenerService.Notificat
         synchronized(this) {
             extractor.onNotificationRemovedKey(sbn.key)
             val prev = _state.value
-            var updatedCall = prev.activeCall
-            var updatedMsg = prev.activeMessage
-            var removedEvent: VisteonNotificationEvent? = null
-
-            if (updatedCall?.systemKeyHash == keyHash) {
-                removedEvent = updatedCall.copy(
-                    eventType = NotificationEventType.REMOVED,
-                    callState = "ENDED",
-                    timestampMs = System.currentTimeMillis()
-                )
-                updatedCall = null
-                callExpiryJob?.cancel()
-            } else if (updatedMsg?.systemKeyHash == keyHash) {
-                removedEvent = updatedMsg.copy(
-                    eventType = NotificationEventType.REMOVED,
-                    timestampMs = System.currentTimeMillis()
-                )
-                updatedMsg = null
-                messageExpiryJob?.cancel()
-            }
+            val outcome = historyStore.handleNotificationRemoved(prev, keyHash, terminalCallState = "ENDED")
+            val removedEvent = outcome.removedEvent
 
             if (removedEvent == null) {
                 _state.value = prev.copy(
@@ -159,14 +141,18 @@ object VisteonNotificationManager : VisteonNotificationListenerService.Notificat
                 return
             }
 
+            if (outcome.callEnded) {
+                callExpiryJob?.cancel()
+            }
+            if (prev.activeMessage?.systemKeyHash == keyHash) {
+                messageExpiryJob?.cancel()
+            }
+
             activeSystemKeysById.remove(removedEvent.eventId)
-            _state.value = prev.copy(
+            _state.value = outcome.state.copy(
                 hasNotificationAccess = VisteonNotificationListenerService.hasNotificationAccess(ctx),
-                activeCall = updatedCall,
-                activeMessage = updatedMsg,
                 isPhoneSilentOrDnd = readIsPhoneSilentOrDnd(ctx),
                 lastSystemEventOp = "REMOVE",
-                lastChangedEvent = removedEvent,
                 counters = prev.counters.copy(removedBySystem = prev.counters.removedBySystem + 1L),
                 timestampMs = System.currentTimeMillis()
             )
@@ -179,16 +165,9 @@ object VisteonNotificationManager : VisteonNotificationListenerService.Notificat
 
         synchronized(this) {
             val prev = _state.value
-            if (!nextPrefs.historyEnabled) {
-                rawSystemHistoryBuffer.clear()
-            }
             val reFilteredCall = prev.activeCall?.let { NotificationPrivacyFilter.apply(it, nextPrefs.privacyMode) }
             val reFilteredMsg = prev.activeMessage?.let { NotificationPrivacyFilter.apply(it, nextPrefs.privacyMode) }
-            val reFilteredHistory = if (nextPrefs.historyEnabled) {
-                rawSystemHistoryBuffer.map { NotificationPrivacyFilter.apply(it, nextPrefs.privacyMode) }
-            } else {
-                emptyList()
-            }
+            val reFilteredHistory = historyStore.recomputeFilteredHistory(nextPrefs.privacyMode, nextPrefs.historyEnabled)
             val syncEvent = reFilteredCall ?: reFilteredMsg
 
             _state.value = prev.copy(
@@ -205,7 +184,7 @@ object VisteonNotificationManager : VisteonNotificationListenerService.Notificat
 
     fun clearHistory() {
         synchronized(this) {
-            rawSystemHistoryBuffer.clear()
+            historyStore.clearHistory()
             val prev = _state.value
             _state.value = prev.copy(
                 history = emptyList(),
@@ -326,17 +305,10 @@ object VisteonNotificationManager : VisteonNotificationListenerService.Notificat
     fun simulateCallEnd() {
         synchronized(this) {
             val prev = _state.value
-            val call = prev.activeCall ?: return
+            val endedState = historyStore.endActiveCall(prev, terminalCallState = "ENDED") ?: return
             callExpiryJob?.cancel()
-            val ended = call.copy(
-                eventType = NotificationEventType.REMOVED,
-                callState = "ENDED",
-                timestampMs = System.currentTimeMillis()
-            )
-            _state.value = prev.copy(
-                activeCall = null,
+            _state.value = endedState.copy(
                 lastSystemEventOp = "REMOVE",
-                lastChangedEvent = ended,
                 counters = prev.counters.copy(removedBySystem = prev.counters.removedBySystem + 1L),
                 timestampMs = System.currentTimeMillis()
             )
@@ -362,48 +334,31 @@ object VisteonNotificationManager : VisteonNotificationListenerService.Notificat
                 }
                 is ExtractionOutcome.Accepted -> {
                     val evt = outcome.event
-                    val prefs = prev.preferences
                     val isUpdate = (evt.eventType == NotificationEventType.CALL_ALERT && prev.activeCall?.systemKeyHash == evt.systemKeyHash) ||
                         (evt.eventType == NotificationEventType.MESSAGE && prev.activeMessage?.systemKeyHash == evt.systemKeyHash)
                     val op = if (isUpdate) "UPDATE" else "POST"
 
-                    var nextCall = prev.activeCall
-                    var nextMsg = prev.activeMessage
-                    if (evt.eventType == NotificationEventType.CALL_ALERT) {
-                        nextCall = evt
-                        scheduleCallExpiry(evt)
-                    } else {
-                        nextMsg = evt
-                        scheduleMessageExpiry(evt)
+                    val nextState = historyStore.applyAcceptedEvent(prev, evt)
+                    val publishedEvent = nextState.lastChangedEvent ?: evt
+                    when (evt.eventType) {
+                        NotificationEventType.CALL_ALERT -> nextState.activeCall?.let { scheduleCallExpiry(it) }
+                        NotificationEventType.CALL_UPDATE -> if (nextState.activeCall == null) callExpiryJob?.cancel()
+                        NotificationEventType.MESSAGE -> nextState.activeMessage?.let { scheduleMessageExpiry(it) }
+                        NotificationEventType.REMOVED,
+                        NotificationEventType.SYNC_CLEAR -> Unit
                     }
 
-                    if (prefs.historyEnabled) {
-                        rawSystemHistoryBuffer.addFirst(evt)
-                        while (rawSystemHistoryBuffer.size > MAX_HISTORY_ENTRIES) {
-                            rawSystemHistoryBuffer.removeLast()
-                        }
-                    }
-                    activeSystemKeysById[evt.eventId] = evt.systemKeyHash
-
-                    val historySnapshot = if (prefs.historyEnabled) {
-                        rawSystemHistoryBuffer.map { NotificationPrivacyFilter.apply(it, prefs.privacyMode) }
-                    } else {
-                        emptyList()
-                    }
+                    activeSystemKeysById[publishedEvent.eventId] = publishedEvent.systemKeyHash
 
                     // Do NOT log raw sender or message preview text in unrestricted logs
                     Timber.d(
                         "VisteonNotification %s cat=%s type=%s id=%s prio=%s sim=%s",
-                        op, evt.appCategory.name, evt.eventType.name, evt.eventId, evt.priority.name, evt.isSimulated
+                        op, evt.appCategory.name, evt.eventType.name, publishedEvent.eventId, evt.priority.name, evt.isSimulated
                     )
 
-                    _state.value = prev.copy(
-                        activeCall = nextCall,
-                        activeMessage = nextMsg,
-                        history = historySnapshot,
+                    _state.value = nextState.copy(
                         isPhoneSilentOrDnd = isSilentOrDnd,
                         lastSystemEventOp = op,
-                        lastChangedEvent = evt,
                         counters = baseCounters.copy(acceptedEvents = baseCounters.acceptedEvents + 1L),
                         timestampMs = System.currentTimeMillis()
                     )
@@ -420,13 +375,13 @@ object VisteonNotificationManager : VisteonNotificationListenerService.Notificat
             delay(delayMs)
             synchronized(this@VisteonNotificationManager) {
                 val cur = _state.value
-                if (cur.activeMessage?.eventId == event.eventId) {
-                    val expiredEvent = cur.activeMessage.copy(
+                val expiredState = historyStore.expireActiveMessageIfMatching(cur, event.eventId)
+                if (expiredState != null) {
+                    val expiredEvent = (cur.activeMessage ?: event).copy(
                         eventType = NotificationEventType.REMOVED,
                         timestampMs = System.currentTimeMillis()
                     )
-                    _state.value = cur.copy(
-                        activeMessage = null,
+                    _state.value = expiredState.copy(
                         lastSystemEventOp = "EXPIRE",
                         lastChangedEvent = expiredEvent,
                         counters = cur.counters.copy(expiredEvents = cur.counters.expiredEvents + 1L),
@@ -445,16 +400,10 @@ object VisteonNotificationManager : VisteonNotificationListenerService.Notificat
             delay(delayMs)
             synchronized(this@VisteonNotificationManager) {
                 val cur = _state.value
-                if (cur.activeCall?.eventId == event.eventId) {
-                    val expiredEvent = cur.activeCall.copy(
-                        eventType = NotificationEventType.REMOVED,
-                        callState = "ENDED",
-                        timestampMs = System.currentTimeMillis()
-                    )
-                    _state.value = cur.copy(
-                        activeCall = null,
+                val expiredState = historyStore.expireActiveCallIfMatching(cur, event.eventId)
+                if (expiredState != null) {
+                    _state.value = expiredState.copy(
                         lastSystemEventOp = "EXPIRE",
-                        lastChangedEvent = expiredEvent,
                         counters = cur.counters.copy(expiredEvents = cur.counters.expiredEvents + 1L),
                         timestampMs = System.currentTimeMillis()
                     )
@@ -469,7 +418,7 @@ object VisteonNotificationManager : VisteonNotificationListenerService.Notificat
             callExpiryJob?.cancel()
             extractor.clearState()
             activeSystemKeysById.clear()
-            rawSystemHistoryBuffer.clear()
+            historyStore.clearHistory()
             val prev = _state.value
             _state.value = prev.copy(
                 hasNotificationAccess = hasAccess,
@@ -546,9 +495,9 @@ object VisteonNotificationManager : VisteonNotificationListenerService.Notificat
             val info = pm.getApplicationInfo(packageName, 0)
             pm.getApplicationLabel(info).toString()
         } catch (_: PackageManager.NameNotFoundException) {
-            packageName
+            ""
         } catch (_: Exception) {
-            packageName
+            ""
         }
     }
 

@@ -1,20 +1,31 @@
 package org.maplibre.navigation.android.example.visteon.bridge
 
+import android.app.Activity
 import android.content.Context
+import android.content.Intent
+import android.content.res.ColorStateList
+import android.content.res.Configuration
 import android.os.Handler
 import android.os.Looper
 import android.text.format.DateFormat
 import android.view.ViewGroup
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.LifecycleOwner
+import com.google.android.material.floatingactionbutton.FloatingActionButton
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import org.maplibre.navigation.android.example.BuildConfig
+import org.maplibre.navigation.android.example.R
 import org.maplibre.navigation.android.example.visteon.model.VisteonLaneGuidance
 import org.maplibre.navigation.android.example.visteon.model.VisteonNavigationState
-import org.maplibre.navigation.android.example.visteon.ui.VisteonDiagnosticsOverlay
 import org.maplibre.navigation.android.example.visteon.route.ValhallaRoutingService
+import org.maplibre.navigation.android.example.visteon.settings.VisteonAppPreferences
+import org.maplibre.navigation.android.example.visteon.ui.VisteonDiagnosticsOverlay
+import org.maplibre.navigation.android.example.visteon.ui.VisteonMainActivity
+import org.maplibre.navigation.android.example.visteon.ui.VisteonPrimaryTab
 import org.maplibre.navigation.android.navigation.ui.v5.NavigationView
+import org.maplibre.navigation.android.navigation.ui.v5.instruction.turnlane.TurnLaneResolver
 import org.maplibre.navigation.android.navigation.ui.v5.listeners.NavigationCustomViewBinder
 import org.maplibre.navigation.android.navigation.ui.v5.listeners.NavigationListener
 import org.maplibre.navigation.android.navigation.ui.v5.listeners.RouteListener
@@ -62,9 +73,13 @@ object VisteonNavigationBridge : ProgressChangeListener, MilestoneEventListener,
     private var lastBannerInstructions: BannerInstructions? = null
     private var appContext: Context? = null
 
-    // Weak reference to active NavigationView so no Activity/View context leaks outlive the session
+    // Weak references to active navigation components so no Activity/View context leaks
     @Volatile
     private var activeNavigationViewRef: WeakReference<NavigationView>? = null
+    @Volatile
+    private var activeActivityRef: WeakReference<Activity>? = null
+    @Volatile
+    private var isLaunchingSession: Boolean = false
 
     // Destination Telemetry
     private var currentDestinationName: String? = null
@@ -79,6 +94,89 @@ object VisteonNavigationBridge : ProgressChangeListener, MilestoneEventListener,
     private var hasArrivedFlag: Boolean = false
     private var lastRerouteTimeMs: Long = 0L
     private var lastKnownLocation: Location? = null
+
+    private fun getLiveActivity(): Activity? {
+        val activity = activeActivityRef?.get() ?: return null
+        if (activity.isFinishing || activity.isDestroyed) {
+            return null
+        }
+        return activity
+    }
+
+    /**
+     * Authoritative check for whether an active navigation session owns a live UI or launch transition.
+     */
+    fun hasActiveNavigationSession(): Boolean {
+        return _navigationState.value.isNavigating && (isLaunchingSession || getLiveActivity() != null)
+    }
+
+    /**
+     * Authoritative check for whether the user can resume an existing MapLibreNavigationActivity instance.
+     */
+    fun hasResumableSession(): Boolean {
+        return _navigationState.value.isNavigating && getLiveActivity() != null
+    }
+
+    /**
+     * Reconciles stored navigation state with the actual Activity lifecycle so any destroyed or
+     * orphaned session clears immediately rather than leaving a stale Resume card.
+     */
+    fun verifySessionHealth(): Boolean {
+        if (_navigationState.value.isNavigating && !isLaunchingSession && getLiveActivity() == null) {
+            Timber.w("Resetting orphaned navigation session state (no live Activity)")
+            resetSession()
+            return false
+        }
+        return _navigationState.value.isNavigating
+    }
+
+    /**
+     * Pure helper for verifying session validity rules in JVM unit tests.
+     */
+    internal fun isSessionResumable(
+        isNavigating: Boolean,
+        isLaunching: Boolean,
+        hasLiveActivity: Boolean
+    ): Boolean {
+        return isNavigating && (hasLiveActivity || isLaunching)
+    }
+
+    /**
+     * Brings the live [MapLibreNavigationActivity] back to the front without restarting the route.
+     * If the activity reference is missing or destroyed, resets the stale session safely.
+     */
+    fun resumeActiveNavigation(context: Context): Boolean {
+        val liveActivity = getLiveActivity()
+        if (!_navigationState.value.isNavigating || liveActivity == null) {
+            if (_navigationState.value.isNavigating && !isLaunchingSession) {
+                Timber.w("Clearing stale navigation session instead of launching an empty activity")
+                resetSession()
+            }
+            return false
+        }
+        val intent = Intent(context, liveActivity::class.java).apply {
+            addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+        }
+        if (context !is Activity) {
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        context.startActivity(intent)
+        return true
+    }
+
+    /**
+     * Returns the user to [VisteonMainActivity] Home tab without stopping active guidance.
+     */
+    fun returnToHome(context: Context) {
+        val intent = Intent(context, VisteonMainActivity::class.java).apply {
+            addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+            putExtra(VisteonMainActivity.EXTRA_SELECT_TAB, VisteonPrimaryTab.HOME.name)
+        }
+        if (context !is Activity) {
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        context.startActivity(intent)
+    }
 
     /**
      * Prepares the bridge before navigation starts.
@@ -100,6 +198,7 @@ object VisteonNavigationBridge : ProgressChangeListener, MilestoneEventListener,
         this.isReroutingInFlight = false
         this.hasArrivedFlag = false
         this.lastRerouteTimeMs = 0L
+        this.isLaunchingSession = true
 
         if (valhallaUrl != null) {
             this.routingService = ValhallaRoutingService(
@@ -133,8 +232,11 @@ object VisteonNavigationBridge : ProgressChangeListener, MilestoneEventListener,
         routingService = null
         isReroutingInFlight = false
         hasArrivedFlag = false
+        isLaunchingSession = false
         activeNavigationViewRef?.clear()
         activeNavigationViewRef = null
+        activeActivityRef?.clear()
+        activeActivityRef = null
         lastBannerInstructions = null
         currentDestinationName = null
         currentDestinationLat = null
@@ -146,6 +248,7 @@ object VisteonNavigationBridge : ProgressChangeListener, MilestoneEventListener,
     }
 
     override fun onNavigationRunning() {
+        isLaunchingSession = false
         _navigationState.value = _navigationState.value.copy(
             isNavigating = true,
             timestampMs = System.currentTimeMillis()
@@ -162,10 +265,42 @@ object VisteonNavigationBridge : ProgressChangeListener, MilestoneEventListener,
 
     override fun onBindCustomView(container: ViewGroup, lifecycleOwner: LifecycleOwner) {
         VisteonDiagnosticsOverlay(container, lifecycleOwner)
+        val homeBtn = container.rootView.findViewById<FloatingActionButton>(R.id.btnReturnHome)
+        homeBtn?.let { btn ->
+            val ctx = btn.context
+            val isSysDark = (ctx.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
+                Configuration.UI_MODE_NIGHT_YES
+            val dark = VisteonAppPreferences.isDarkEffective(isSysDark)
+            val bg = if (dark) ContextCompat.getColor(ctx, R.color.visteon_surface_card) else 0xFFFFFFFF.toInt()
+            val fg = if (dark) 0xFFFFFFFF.toInt() else 0xFF0F172A.toInt()
+            btn.backgroundTintList = ColorStateList.valueOf(bg)
+            btn.imageTintList = ColorStateList.valueOf(fg)
+            btn.setOnClickListener { returnToHome(btn.context) }
+        }
     }
 
     override fun onAttachNavigationView(navigationView: NavigationView) {
         this.activeNavigationViewRef = WeakReference(navigationView)
+    }
+
+    override fun onAttachNavigationActivity(activity: Activity) {
+        this.isLaunchingSession = false
+        this.activeActivityRef = WeakReference(activity)
+    }
+
+    override fun onDetachNavigationActivity(activity: Activity) {
+        val current = activeActivityRef?.get()
+        if (current == null || current === activity) {
+            activeActivityRef?.clear()
+            activeActivityRef = null
+            if (_navigationState.value.isNavigating || isLaunchingSession) {
+                resetSession()
+            }
+        }
+    }
+
+    override fun onReturnHomeRequested(context: Context) {
+        returnToHome(context)
     }
 
     /**
@@ -406,6 +541,9 @@ object VisteonNavigationBridge : ProgressChangeListener, MilestoneEventListener,
     }
 
     override fun onProgressChange(location: Location, routeProgress: RouteProgress) {
+        if (!_navigationState.value.isNavigating) {
+            return
+        }
         this.lastKnownLocation = location
         val legProgress = routeProgress.currentLegProgress
         val currentStep = legProgress.currentStep
@@ -459,7 +597,9 @@ object VisteonNavigationBridge : ProgressChangeListener, MilestoneEventListener,
         val bannerLanes = activeBanner?.sub?.components
             ?.filter { it.type == BannerComponents.Type.LANE }
             ?.mapNotNull { comp ->
-                val dirs = comp.directions ?: return@mapNotNull null
+                val rawDirs = comp.directions ?: return@mapNotNull null
+                val dirs = TurnLaneResolver.normalizeDirections(rawDirs)
+                if (dirs.isEmpty()) return@mapNotNull null
                 VisteonLaneGuidance(
                     indications = dirs,
                     active = comp.active
@@ -467,18 +607,19 @@ object VisteonNavigationBridge : ProgressChangeListener, MilestoneEventListener,
             }
             ?.takeIf { it.isNotEmpty() }
 
-        val intersectionLanes = (legProgress.upcomingIntersection?.lanes
-            ?: legProgress.currentIntersection?.lanes
-            ?: currentStep.intersections?.firstOrNull()?.lanes)
-            ?.map { lane ->
+        val intersectionLanes = TurnLaneResolver.findRelevantIntersectionLanes(routeProgress)
+            .mapNotNull { lane ->
+                val dirs = TurnLaneResolver.normalizeDirections(lane.indications ?: emptyList())
+                if (dirs.isEmpty()) return@mapNotNull null
+                val recommended = TurnLaneResolver.isLaneRecommended(lane)
                 VisteonLaneGuidance(
-                    indications = lane.indications ?: emptyList(),
+                    indications = dirs,
                     valid = lane.valid,
-                    active = lane.active,
-                    validIndication = lane.validIndication
+                    active = lane.active ?: recommended,
+                    validIndication = TurnLaneResolver.normalizeIndication(lane.validIndication)
                 )
             }
-            ?.takeIf { it.isNotEmpty() }
+            .takeIf { it.isNotEmpty() }
 
         val resolvedLanes = bannerLanes ?: intersectionLanes
         val mutedNow = runCatching { activeNavigationViewRef?.get()?.isVoiceMuted() }.getOrNull()

@@ -13,7 +13,7 @@
         android:id="@+id/tvPlaceName"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:textColor="#212121"
+        android:textColor="@color/visteon_text_primary"
         android:textSize="15sp"
         android:textStyle="bold"
         android:maxLines="1"
@@ -24,7 +24,7 @@
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_marginTop="2dp"
-        android:textColor="#666666"
+        android:textColor="@color/visteon_text_secondary"
         android:textSize="12sp"
         android:maxLines="2"
         android:ellipsize="end" />

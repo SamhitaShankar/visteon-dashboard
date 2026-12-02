@@ -21,7 +21,7 @@ public class TurnLaneViewData {
   private boolean shouldFlip;
   private String drawMethod;
 
-  TurnLaneViewData(String laneIndications, String maneuverModifier) {
+  public TurnLaneViewData(String laneIndications, String maneuverModifier) {
     buildDrawData(laneIndications, maneuverModifier);
   }
 
@@ -34,6 +34,9 @@ public class TurnLaneViewData {
   }
 
   private void buildDrawData(String laneIndications, String maneuverModifier) {
+    if (laneIndications == null || laneIndications.isEmpty()) {
+      return;
+    }
 
     // U-turn
     if (laneIndications.contentEquals(TURN_LANE_INDICATION_UTURN)) {
@@ -42,17 +45,17 @@ public class TurnLaneViewData {
       return;
     }
 
-    // Straight
-    if (laneIndications.contentEquals(TURN_LANE_INDICATION_STRAIGHT)) {
+    // Straight (or OSRM "through")
+    if (laneIndications.contentEquals(TURN_LANE_INDICATION_STRAIGHT) || laneIndications.contentEquals("through")) {
       drawMethod = DRAW_LANE_STRAIGHT;
       return;
     }
 
-    // Right or left
-    if (laneIndications.contentEquals(TURN_LANE_INDICATION_RIGHT)) {
+    // Right, sharp right, left, or sharp left
+    if (laneIndications.contentEquals(TURN_LANE_INDICATION_RIGHT) || laneIndications.contentEquals("sharp right")) {
       drawMethod = DRAW_LANE_RIGHT;
       return;
-    } else if (laneIndications.contentEquals(TURN_LANE_INDICATION_LEFT)) {
+    } else if (laneIndications.contentEquals(TURN_LANE_INDICATION_LEFT) || laneIndications.contentEquals("sharp left")) {
       drawMethod = DRAW_LANE_RIGHT;
       shouldFlip = true;
       return;
@@ -68,7 +71,7 @@ public class TurnLaneViewData {
       return;
     }
 
-    // Straight and right or left
+    // Straight and right or left (including through/slight variants)
     if (isStraightPlusIndication(laneIndications, TURN_LANE_INDICATION_RIGHT)) {
       setDrawMethodWithModifier(maneuverModifier);
     } else if (isStraightPlusIndication(laneIndications, TURN_LANE_INDICATION_LEFT)) {
@@ -78,9 +81,10 @@ public class TurnLaneViewData {
   }
 
   private void setDrawMethodWithModifier(String maneuverModifier) {
-    if (maneuverModifier.contains(STEP_MANEUVER_MODIFIER_RIGHT)) {
+    String safeModifier = maneuverModifier == null ? "" : maneuverModifier;
+    if (safeModifier.contains(STEP_MANEUVER_MODIFIER_RIGHT) || safeModifier.contains("left")) {
       drawMethod = DRAW_LANE_RIGHT_ONLY;
-    } else if (maneuverModifier.contains(STEP_MANEUVER_MODIFIER_STRAIGHT)) {
+    } else if (safeModifier.contains(STEP_MANEUVER_MODIFIER_STRAIGHT) || safeModifier.contains("through")) {
       drawMethod = DRAW_LANE_STRAIGHT_ONLY;
     } else {
       drawMethod = DRAW_LANE_RIGHT_ONLY;
@@ -88,7 +92,8 @@ public class TurnLaneViewData {
   }
 
   private boolean isStraightPlusIndication(String laneIndications, String turnLaneIndication) {
-    return laneIndications.contains(TURN_LANE_INDICATION_STRAIGHT)
-      && laneIndications.contains(turnLaneIndication);
+    boolean hasStraight = laneIndications.contains(TURN_LANE_INDICATION_STRAIGHT)
+      || laneIndications.contains("through");
+    return hasStraight && laneIndications.contains(turnLaneIndication);
   }
 }

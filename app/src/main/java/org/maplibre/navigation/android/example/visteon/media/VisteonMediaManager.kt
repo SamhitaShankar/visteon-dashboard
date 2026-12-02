@@ -71,7 +71,15 @@ object VisteonMediaManager {
 
     private val activeControllerCallback = object : MediaController.Callback() {
         override fun onPlaybackStateChanged(state: PlaybackState?) {
-            publishStateFromActiveController()
+            val mapped = mapPlaybackState(state?.state)
+            if (mapped == MediaPlaybackState.STOPPED ||
+                mapped == MediaPlaybackState.ERROR ||
+                mapped == MediaPlaybackState.UNAVAILABLE
+            ) {
+                refreshActiveSessions()
+            } else {
+                publishStateFromActiveController()
+            }
         }
 
         override fun onMetadataChanged(metadata: MediaMetadata?) {
@@ -83,7 +91,8 @@ object VisteonMediaManager {
         }
 
         override fun onSessionDestroyed() {
-            Timber.d("Active MediaSession destroyed; refreshing active sessions")
+            Timber.d("Active MediaSession destroyed; clearing and refreshing active sessions")
+            detachActiveControllerLocked()
             refreshActiveSessions()
         }
     }
@@ -393,26 +402,34 @@ object VisteonMediaManager {
     }
 
     private fun reconcileActiveControllers(controllers: List<MediaController>) {
-        val candidates = controllers.map { controller ->
-            val pb = controller.playbackState
-            val meta = controller.metadata
-            val pbEnum = mapPlaybackState(pb?.state)
-            val hasMeta = meta != null && (
-                !meta.getString(MediaMetadata.METADATA_KEY_TITLE).isNullOrBlank() ||
-                    !meta.getString(MediaMetadata.METADATA_KEY_ARTIST).isNullOrBlank()
+        val candidates = controllers.mapNotNull { controller ->
+            try {
+                val pb = controller.playbackState
+                val meta = controller.metadata
+                val pbEnum = mapPlaybackState(pb?.state)
+                val hasMeta = meta != null && (
+                    !meta.getString(MediaMetadata.METADATA_KEY_TITLE).isNullOrBlank() ||
+                        !meta.getString(MediaMetadata.METADATA_KEY_DISPLAY_TITLE).isNullOrBlank() ||
+                        !meta.getString(MediaMetadata.METADATA_KEY_ARTIST).isNullOrBlank()
+                    )
+                MediaSessionSelector.SessionCandidate(
+                    tokenId = controller.sessionToken.toString(),
+                    packageName = controller.packageName ?: "",
+                    playbackState = pbEnum,
+                    hasMetadata = hasMeta,
+                    lastUpdateMs = pb?.lastPositionUpdateTime ?: 0L
                 )
-            MediaSessionSelector.SessionCandidate(
-                tokenId = controller.sessionToken.toString(),
-                packageName = controller.packageName ?: "",
-                playbackState = pbEnum,
-                hasMetadata = hasMeta,
-                lastUpdateMs = pb?.lastPositionUpdateTime ?: 0L
-            )
+            } catch (e: RuntimeException) {
+                Timber.w(e, "Skipping inaccessible or dead MediaController during reconciliation")
+                null
+            }
         }
 
         val best = MediaSessionSelector.selectBestSession(candidates, activeTokenId)
         val bestController = best?.let { sel ->
-            controllers.firstOrNull { it.sessionToken.toString() == sel.tokenId }
+            controllers.firstOrNull {
+                runCatching { it.sessionToken.toString() == sel.tokenId }.getOrDefault(false)
+            }
         }
 
         if (bestController == null) {
@@ -442,9 +459,23 @@ object VisteonMediaManager {
         val ctx = appContext ?: return
         val controller = activeController ?: return
         val hasAccess = VisteonNotificationListenerService.hasNotificationAccess(ctx)
-        val meta = controller.metadata
-        val pb = controller.playbackState
-        val pkg = controller.packageName
+        if (!hasAccess) {
+            onNotificationAccessChanged()
+            return
+        }
+        val meta: MediaMetadata?
+        val pb: PlaybackState?
+        val pkg: String?
+        try {
+            meta = controller.metadata
+            pb = controller.playbackState
+            pkg = controller.packageName
+        } catch (e: RuntimeException) {
+            Timber.w(e, "Active MediaController invalidated during read; refreshing sessions")
+            detachActiveControllerLocked()
+            refreshActiveSessions()
+            return
+        }
 
         val title = meta?.getString(MediaMetadata.METADATA_KEY_TITLE)
             ?: meta?.getString(MediaMetadata.METADATA_KEY_DISPLAY_TITLE)
@@ -684,26 +715,28 @@ object VisteonMediaManager {
 
     private fun resolveAppLabel(ctx: Context, packageName: String?): String? {
         if (packageName.isNullOrBlank()) return null
-        return try {
+        val pmLabel = try {
             val pm = ctx.packageManager
             val appInfo = pm.getApplicationInfo(packageName, 0)
             pm.getApplicationLabel(appInfo)?.toString()
         } catch (_: PackageManager.NameNotFoundException) {
-            packageName
+            null
         } catch (_: Exception) {
-            packageName
+            null
         }
+        return MediaAppLabelResolver.resolveDisplayName(packageName, pmLabel)
     }
 
     private fun mapPlaybackState(state: Int?): MediaPlaybackState {
         return when (state) {
             PlaybackState.STATE_PLAYING -> MediaPlaybackState.PLAYING
             PlaybackState.STATE_PAUSED -> MediaPlaybackState.PAUSED
-            PlaybackState.STATE_STOPPED,
-            PlaybackState.STATE_NONE -> MediaPlaybackState.STOPPED
+            PlaybackState.STATE_STOPPED -> MediaPlaybackState.STOPPED
             PlaybackState.STATE_BUFFERING,
             PlaybackState.STATE_CONNECTING -> MediaPlaybackState.BUFFERING
             PlaybackState.STATE_ERROR -> MediaPlaybackState.ERROR
+            PlaybackState.STATE_NONE,
+            null -> MediaPlaybackState.UNAVAILABLE
             else -> MediaPlaybackState.UNAVAILABLE
         }
     }

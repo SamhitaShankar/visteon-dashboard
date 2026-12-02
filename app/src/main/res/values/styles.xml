@@ -1,7 +1,14 @@
 <resources>
 
     <style name="CustomNavigationMapRoute" parent="NavigationMapRoute">
-        <item name="upcomingManeuverArrowBorderColor">@color/red</item>
+        <item name="upcomingManeuverArrowBorderColor">@color/visteon_nav_banner_bg</item>
+    </style>
+
+    <style name="VisteonNavigationMapRoute" parent="NavigationMapRoute">
+        <item name="routeColor">@color/visteon_nav_blue</item>
+        <item name="routeShieldColor">#1D4ED8</item>
+        <item name="upcomingManeuverArrowColor">#FFFFFF</item>
+        <item name="upcomingManeuverArrowBorderColor">@color/visteon_nav_banner_bg</item>
     </style>
 
     <style name="CustomNavigationView" parent="NavigationViewLight">
@@ -15,42 +22,82 @@
         <item name="navigationViewPrimaryText">@color/maplibre_navigation_view_color_secondary</item>
         <item name="navigationViewSecondaryText">@color/maplibre_navigation_view_color_accent_text</item>
         <item name="navigationViewDivider">@color/maplibre_navigation_view_color_divider</item>
-
         <item name="navigationViewListBackground">@color/maplibre_navigation_view_color_list_background</item>
-
         <item name="navigationViewBannerBackground">@color/maplibre_navigation_view_color_banner_background</item>
         <item name="navigationViewBannerPrimaryText">@color/maplibre_navigation_view_color_banner_primary_text</item>
         <item name="navigationViewBannerSecondaryText">@color/maplibre_navigation_view_color_banner_secondary_text</item>
         <item name="navigationViewBannerManeuverPrimary">@color/maplibre_navigation_view_color_banner_maneuver_primary</item>
         <item name="navigationViewBannerManeuverSecondary">@color/maplibre_navigation_view_color_banner_maneuver_secondary</item>
-
         <item name="navigationViewProgress">@color/maplibre_navigation_view_color_progress</item>
         <item name="navigationViewProgressBackground">@color/maplibre_navigation_view_color_progress_background</item>
-
         <item name="navigationViewRouteStyle">@style/NavigationMapRoute</item>
-
         <item name="navigationViewLocationLayerStyle">@style/maplibre_LocationLayer</item>
-
         <item name="navigationViewDestinationMarker">@drawable/map_marker_light</item>
-
         <item name="navigationViewRouteOverviewDrawable">@drawable/ic_route_preview</item>
-
         <item name="navigationViewMapStyle">@string/navigation_guidance_day</item>
     </style>
 
-    <!-- Base application theme. -->
+    <!-- Primary Visteon Companion App Theme (Dark primary + clean Light option via DayNight) -->
+    <style name="VisteonTheme" parent="Theme.MaterialComponents.DayNight.NoActionBar">
+        <item name="colorPrimary">@color/visteon_accent_purple</item>
+        <item name="colorPrimaryVariant">@color/visteon_accent_purple_dark</item>
+        <item name="colorOnPrimary">@color/white</item>
+        <item name="colorSecondary">@color/visteon_nav_blue</item>
+        <item name="colorOnSecondary">@color/white</item>
+        <item name="android:colorBackground">@color/visteon_bg_primary</item>
+        <item name="colorSurface">@color/visteon_surface_card</item>
+        <item name="colorOnSurface">@color/visteon_text_primary</item>
+        <item name="android:statusBarColor">@color/visteon_bg_primary</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:windowLightNavigationBar" xmlns:tools="http://schemas.android.com/tools" tools:targetApi="27">true</item>
+        <item name="android:navigationBarColor">@color/visteon_bg_nav_bar</item>
+        <item name="android:textColorPrimary">@color/visteon_text_primary</item>
+        <item name="android:textColorSecondary">@color/visteon_text_secondary</item>
+    </style>
+
+    <!-- Retained for legacy compatibility where needed -->
     <style name="AppTheme" parent="Theme.AppCompat.Light.DarkActionBar">
-        <!-- Customize your theme here. -->
         <item name="colorPrimary">@color/colorPrimary</item>
         <item name="colorPrimaryDark">@color/colorPrimaryDark</item>
         <item name="colorAccent">@color/colorAccent</item>
     </style>
 
+    <style name="VisteonModalDialogTheme" parent="Theme.MaterialComponents.DayNight.NoActionBar">
+        <item name="colorPrimary">@color/visteon_accent_purple</item>
+        <item name="colorPrimaryVariant">@color/visteon_accent_purple_dark</item>
+        <item name="colorOnPrimary">@color/white</item>
+        <item name="android:colorBackground">@color/visteon_bg_primary</item>
+        <item name="colorSurface">@color/visteon_surface_card</item>
+        <item name="colorOnSurface">@color/visteon_text_primary</item>
+        <item name="android:textColorPrimary">@color/visteon_text_primary</item>
+        <item name="android:textColorSecondary">@color/visteon_text_secondary</item>
+    </style>
+
     <style name="TestNavigationViewDark" parent="NavigationViewDark">
+        <item name="navigationViewPrimary">@color/visteon_surface_card</item>
+        <item name="navigationViewSecondary">@color/visteon_text_primary</item>
+        <item name="navigationViewPrimaryText">@color/visteon_text_primary</item>
+        <item name="navigationViewSecondaryText">@color/visteon_text_secondary</item>
+        <item name="navigationViewAccent">@color/visteon_accent_purple</item>
+        <item name="navigationViewDivider">@color/visteon_border_subtle</item>
+        <item name="navigationViewListBackground">@color/visteon_nav_banner_bg</item>
+        <item name="navigationViewBannerBackground">@color/visteon_nav_banner_bg</item>
+        <item name="navigationViewBannerPrimaryText">@color/white</item>
+        <item name="navigationViewBannerSecondaryText">#CBD5E1</item>
+        <item name="navigationViewProgress">@color/visteon_accent_purple</item>
+        <item name="navigationViewProgressBackground">@color/visteon_border_subtle</item>
+        <item name="navigationViewRouteStyle">@style/VisteonNavigationMapRoute</item>
         <item name="navigationViewMapStyle">@string/map_style_dark</item>
     </style>
 
     <style name="TestNavigationViewLight" parent="NavigationViewLight">
+        <item name="navigationViewPrimary">@color/maplibre_navigation_view_color_primary</item>
+        <item name="navigationViewSecondary">@color/maplibre_navigation_view_color_secondary</item>
+        <item name="navigationViewPrimaryText">@color/maplibre_navigation_view_color_secondary</item>
+        <item name="navigationViewSecondaryText">@color/maplibre_navigation_view_color_accent_text</item>
+        <item name="navigationViewAccent">@color/visteon_accent_purple</item>
+        <item name="navigationViewBannerBackground">@color/visteon_nav_banner_bg</item>
+        <item name="navigationViewRouteStyle">@style/VisteonNavigationMapRoute</item>
         <item name="navigationViewMapStyle">@string/map_style_light</item>
     </style>
 </resources>

@@ -3,56 +3,154 @@
     xmlns:app="http://schemas.android.com/apk/res-auto"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="#F5F5F7"
+    android:background="@color/visteon_bg_primary"
     android:fitsSystemWindows="true"
     android:orientation="vertical">
 
-    <!-- Sticky Header Bar (keeps title and dialog X button accessible while scrolling) -->
+    <!-- Sticky Header Bar (keeps back/title, category pills, and dialog X button accessible while scrolling) -->
     <LinearLayout
         android:id="@+id/layoutStickyHeader"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:background="#FFFFFF"
+        android:background="@color/visteon_bg_nav_bar"
         android:elevation="4dp"
-        android:gravity="center_vertical"
-        android:minHeight="52dp"
-        android:orientation="horizontal"
-        android:paddingStart="16dp"
-        android:paddingTop="4dp"
-        android:paddingEnd="6dp"
-        android:paddingBottom="4dp">
+        android:orientation="vertical">
 
-        <TextView
-            android:id="@+id/tvHeaderTitle"
-            android:layout_width="0dp"
+        <LinearLayout
+            android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_weight="1"
-            android:ellipsize="end"
-            android:maxLines="2"
-            android:text="Visteon Dashboard Bluetooth"
-            android:textColor="#212121"
-            android:textSize="16sp"
-            android:textStyle="bold" />
+            android:gravity="center_vertical"
+            android:minHeight="56dp"
+            android:orientation="horizontal"
+            android:paddingStart="8dp"
+            android:paddingTop="4dp"
+            android:paddingEnd="8dp"
+            android:paddingBottom="4dp">
 
-        <ImageButton
-            android:id="@+id/btnCloseDiagnostics"
-            android:layout_width="48dp"
-            android:layout_height="48dp"
-            android:background="?attr/selectableItemBackgroundBorderless"
-            android:contentDescription="Close diagnostics"
-            android:minWidth="48dp"
-            android:minHeight="48dp"
-            android:padding="12dp"
-            android:scaleType="centerInside"
-            android:src="@drawable/ic_close_24dp"
-            android:tint="#212121"
-            android:visibility="gone" />
+            <ImageButton
+                android:id="@+id/btnBackDiagnostics"
+                android:layout_width="48dp"
+                android:layout_height="48dp"
+                android:background="?attr/selectableItemBackgroundBorderless"
+                android:contentDescription="Back"
+                android:padding="12dp"
+                android:src="@drawable/ic_visteon_back"
+                app:tint="@color/visteon_text_primary" />
+
+            <TextView
+                android:id="@+id/tvHeaderTitle"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="4dp"
+                android:layout_weight="1"
+                android:ellipsize="end"
+                android:maxLines="1"
+                android:text="Developer Diagnostics"
+                android:textColor="@color/visteon_text_primary"
+                android:textSize="18sp"
+                android:textStyle="bold" />
+
+            <ImageButton
+                android:id="@+id/btnCloseDiagnostics"
+                android:layout_width="48dp"
+                android:layout_height="48dp"
+                android:background="?attr/selectableItemBackgroundBorderless"
+                android:contentDescription="Close diagnostics"
+                android:minWidth="48dp"
+                android:minHeight="48dp"
+                android:padding="12dp"
+                android:scaleType="centerInside"
+                android:src="@drawable/ic_visteon_close"
+                app:tint="@color/visteon_text_primary"
+                android:visibility="gone" />
+        </LinearLayout>
+
+        <HorizontalScrollView
+            android:id="@+id/hsvDiagCategories"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:clipToPadding="false"
+            android:paddingStart="12dp"
+            android:paddingEnd="12dp"
+            android:paddingBottom="10dp"
+            android:scrollbars="none">
+
+            <LinearLayout
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:orientation="horizontal">
+
+                <Button
+                    android:id="@+id/btnDiagCatAll"
+                    style="@style/Widget.MaterialComponents.Button.OutlinedButton"
+                    android:layout_width="wrap_content"
+                    android:layout_height="36dp"
+                    android:layout_marginEnd="6dp"
+                    android:minWidth="0dp"
+                    android:paddingHorizontal="10dp"
+                    android:text="All"
+                    android:textAllCaps="false"
+                    android:textSize="12sp"
+                    app:strokeColor="@color/visteon_border_subtle" />
+
+                <Button
+                    android:id="@+id/btnDiagCatNav"
+                    style="@style/Widget.MaterialComponents.Button.OutlinedButton"
+                    android:layout_width="wrap_content"
+                    android:layout_height="36dp"
+                    android:layout_marginEnd="6dp"
+                    android:minWidth="0dp"
+                    android:paddingHorizontal="10dp"
+                    android:text="Navigation"
+                    android:textAllCaps="false"
+                    android:textSize="12sp"
+                    app:strokeColor="@color/visteon_border_subtle" />
+
+                <Button
+                    android:id="@+id/btnDiagCatBt"
+                    style="@style/Widget.MaterialComponents.Button.OutlinedButton"
+                    android:layout_width="wrap_content"
+                    android:layout_height="36dp"
+                    android:layout_marginEnd="6dp"
+                    android:minWidth="0dp"
+                    android:paddingHorizontal="10dp"
+                    android:text="Bluetooth"
+                    android:textAllCaps="false"
+                    android:textSize="12sp"
+                    app:strokeColor="@color/visteon_border_subtle" />
+
+                <Button
+                    android:id="@+id/btnDiagCatMusic"
+                    style="@style/Widget.MaterialComponents.Button.OutlinedButton"
+                    android:layout_width="wrap_content"
+                    android:layout_height="36dp"
+                    android:layout_marginEnd="6dp"
+                    android:minWidth="0dp"
+                    android:paddingHorizontal="10dp"
+                    android:text="Music"
+                    android:textAllCaps="false"
+                    android:textSize="12sp"
+                    app:strokeColor="@color/visteon_border_subtle" />
+
+                <Button
+                    android:id="@+id/btnDiagCatNotif"
+                    style="@style/Widget.MaterialComponents.Button.OutlinedButton"
+                    android:layout_width="wrap_content"
+                    android:layout_height="36dp"
+                    android:minWidth="0dp"
+                    android:paddingHorizontal="10dp"
+                    android:text="Notifications"
+                    android:textAllCaps="false"
+                    android:textSize="12sp"
+                    app:strokeColor="@color/visteon_border_subtle" />
+            </LinearLayout>
+        </HorizontalScrollView>
     </LinearLayout>
 
     <View
         android:layout_width="match_parent"
         android:layout_height="1dp"
-        android:background="#E0E0E0" />
+        android:background="@color/visteon_border_subtle" />
 
     <ScrollView
         android:layout_width="match_parent"
@@ -65,8 +163,125 @@
             android:orientation="vertical"
             android:padding="12dp">
 
+            <!-- Navigation Diagnostics Card (Matches Reference Navigation Diagnostics View + All Existing Controls) -->
+            <androidx.cardview.widget.CardView
+                android:id="@+id/cardNavDiagnostics"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginBottom="10dp"
+                app:cardBackgroundColor="@color/visteon_surface_card"
+                app:cardCornerRadius="12dp"
+                app:cardElevation="3dp">
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="vertical"
+                    android:padding="12dp">
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="Navigation Diagnostics"
+                        android:textColor="@color/visteon_text_primary"
+                        android:textSize="14sp"
+                        android:textStyle="bold" />
+
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="8dp"
+                        android:orientation="horizontal">
+
+                        <TextView
+                            android:id="@+id/tvNavDiagActiveBadge"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:background="@drawable/bg_visteon_surface_subtle"
+                            android:paddingHorizontal="10dp"
+                            android:paddingVertical="4dp"
+                            android:text="Navigation Inactive"
+                            android:textColor="@color/visteon_status_green"
+                            android:textSize="11sp"
+                            android:textStyle="bold" />
+
+                        <TextView
+                            android:id="@+id/tvNavDiagModeBadge"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_marginStart="8dp"
+                            android:background="@drawable/bg_visteon_surface_subtle"
+                            android:paddingHorizontal="10dp"
+                            android:paddingVertical="4dp"
+                            android:text="Real GPS"
+                            android:textColor="@color/visteon_nav_blue"
+                            android:textSize="11sp"
+                            android:textStyle="bold" />
+                    </LinearLayout>
+
+                    <TextView
+                        android:id="@+id/tvNavDiagDetails"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="8dp"
+                        android:background="@color/visteon_surface_subtle"
+                        android:fontFamily="monospace"
+                        android:padding="8dp"
+                        android:text="No active route."
+                        android:textColor="@color/visteon_text_primary"
+                        android:textSize="11sp" />
+
+                    <androidx.appcompat.widget.SwitchCompat
+                        android:id="@+id/switchDevSimulateNav"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="6dp"
+                        android:minHeight="48dp"
+                        android:text="Simulate Navigation (Developer Default)"
+                        android:textColor="@color/visteon_text_primary"
+                        android:textSize="12sp" />
+
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="4dp"
+                        android:orientation="horizontal">
+
+                        <Button
+                            android:id="@+id/btnNavDiagSimOffRoute"
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_marginEnd="6dp"
+                            android:layout_weight="1"
+                            android:backgroundTint="@color/visteon_danger_red"
+                            android:minHeight="48dp"
+                            android:paddingHorizontal="10dp"
+                            android:paddingVertical="8dp"
+                            android:text="Simulate Off-Route"
+                            android:textAllCaps="false"
+                            android:textColor="@color/white"
+                            android:textSize="12sp" />
+
+                        <Button
+                            android:id="@+id/btnNavDiagVerifyProtocol"
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_weight="1"
+                            android:backgroundTint="@color/visteon_accent_purple"
+                            android:minHeight="48dp"
+                            android:paddingHorizontal="10dp"
+                            android:paddingVertical="8dp"
+                            android:text="Verify Protocol"
+                            android:textAllCaps="false"
+                            android:textColor="@color/white"
+                            android:textSize="12sp" />
+                    </LinearLayout>
+                </LinearLayout>
+            </androidx.cardview.widget.CardView>
+
             <!-- Environment, Transport Selector & Connection State Card -->
             <androidx.cardview.widget.CardView
+                android:id="@+id/cardBluetoothConnection"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginBottom="10dp"
@@ -518,6 +733,7 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginBottom="10dp"
+            app:cardBackgroundColor="#FFFFFF"
             app:cardCornerRadius="8dp"
             app:cardElevation="3dp">
 
@@ -651,24 +867,26 @@
                         android:id="@+id/btnMediaPrev"
                         style="@style/Widget.MaterialComponents.Button.OutlinedButton"
                         android:layout_width="0dp"
-                        android:layout_height="38dp"
+                        android:layout_height="wrap_content"
                         android:layout_marginEnd="4dp"
                         android:layout_weight="1"
+                        android:minHeight="42dp"
                         android:minWidth="0dp"
                         android:paddingHorizontal="6dp"
-                        android:singleLine="true"
+                        android:paddingVertical="6dp"
                         android:text="Prev"
                         android:textSize="11sp" />
 
                     <Button
                         android:id="@+id/btnMediaPlayPause"
                         android:layout_width="0dp"
-                        android:layout_height="38dp"
+                        android:layout_height="wrap_content"
                         android:layout_marginEnd="4dp"
                         android:layout_weight="1.2"
+                        android:minHeight="42dp"
                         android:minWidth="0dp"
                         android:paddingHorizontal="6dp"
-                        android:singleLine="true"
+                        android:paddingVertical="6dp"
                         android:text="Play / Pause"
                         android:textSize="11sp" />
 
@@ -676,11 +894,12 @@
                         android:id="@+id/btnMediaNext"
                         style="@style/Widget.MaterialComponents.Button.OutlinedButton"
                         android:layout_width="0dp"
-                        android:layout_height="38dp"
-                        android:minWidth="0dp"
+                        android:layout_height="wrap_content"
                         android:layout_weight="1"
+                        android:minHeight="42dp"
+                        android:minWidth="0dp"
                         android:paddingHorizontal="6dp"
-                        android:singleLine="true"
+                        android:paddingVertical="6dp"
                         android:text="Next"
                         android:textSize="11sp" />
                 </LinearLayout>
@@ -704,11 +923,12 @@
                         android:id="@+id/btnMediaVolDown"
                         style="@style/Widget.MaterialComponents.Button.OutlinedButton"
                         android:layout_width="wrap_content"
-                        android:layout_height="36dp"
+                        android:layout_height="wrap_content"
                         android:layout_marginEnd="4dp"
+                        android:minHeight="40dp"
                         android:minWidth="0dp"
                         android:paddingHorizontal="10dp"
-                        android:singleLine="true"
+                        android:paddingVertical="6dp"
                         android:text="Vol -"
                         android:textSize="11sp" />
 
@@ -716,10 +936,11 @@
                         android:id="@+id/btnMediaVolUp"
                         style="@style/Widget.MaterialComponents.Button.OutlinedButton"
                         android:layout_width="wrap_content"
-                        android:layout_height="36dp"
+                        android:layout_height="wrap_content"
+                        android:minHeight="40dp"
                         android:minWidth="0dp"
                         android:paddingHorizontal="10dp"
-                        android:singleLine="true"
+                        android:paddingVertical="6dp"
                         android:text="Vol +"
                         android:textSize="11sp" />
                 </LinearLayout>
@@ -735,11 +956,12 @@
                         android:id="@+id/btnVerifyMediaProtocol"
                         style="@style/Widget.MaterialComponents.Button.OutlinedButton"
                         android:layout_width="wrap_content"
-                        android:layout_height="38dp"
+                        android:layout_height="wrap_content"
                         android:layout_marginEnd="8dp"
+                        android:minHeight="44dp"
                         android:minWidth="0dp"
-                        android:paddingHorizontal="10dp"
-                        android:singleLine="true"
+                        android:paddingHorizontal="12dp"
+                        android:paddingVertical="8dp"
                         android:text="Verify Media Loop"
                         android:textSize="11sp" />
 
@@ -771,6 +993,7 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginBottom="10dp"
+            app:cardBackgroundColor="#FFFFFF"
             app:cardCornerRadius="8dp"
             app:cardElevation="3dp">
 
@@ -1068,12 +1291,13 @@
                             android:id="@+id/btnSimSms"
                             style="@style/Widget.MaterialComponents.Button.OutlinedButton"
                             android:layout_width="0dp"
-                            android:layout_height="36dp"
+                            android:layout_height="wrap_content"
                             android:layout_marginEnd="4dp"
                             android:layout_weight="1"
+                            android:minHeight="42dp"
                             android:minWidth="0dp"
-                            android:paddingHorizontal="4dp"
-                            android:singleLine="true"
+                            android:paddingHorizontal="6dp"
+                            android:paddingVertical="6dp"
                             android:text="Sim SMS"
                             android:textSize="10sp" />
 
@@ -1081,12 +1305,13 @@
                             android:id="@+id/btnSimWhatsApp"
                             style="@style/Widget.MaterialComponents.Button.OutlinedButton"
                             android:layout_width="0dp"
-                            android:layout_height="36dp"
+                            android:layout_height="wrap_content"
                             android:layout_marginEnd="4dp"
                             android:layout_weight="1"
+                            android:minHeight="42dp"
                             android:minWidth="0dp"
-                            android:paddingHorizontal="4dp"
-                            android:singleLine="true"
+                            android:paddingHorizontal="6dp"
+                            android:paddingVertical="6dp"
                             android:text="Sim WA"
                             android:textSize="10sp" />
 
@@ -1094,11 +1319,12 @@
                             android:id="@+id/btnSimInstagram"
                             style="@style/Widget.MaterialComponents.Button.OutlinedButton"
                             android:layout_width="0dp"
-                            android:layout_height="36dp"
+                            android:layout_height="wrap_content"
                             android:layout_weight="1"
+                            android:minHeight="42dp"
                             android:minWidth="0dp"
-                            android:paddingHorizontal="4dp"
-                            android:singleLine="true"
+                            android:paddingHorizontal="6dp"
+                            android:paddingVertical="6dp"
                             android:text="Sim IG"
                             android:textSize="10sp" />
                     </LinearLayout>
@@ -1113,12 +1339,13 @@
                             android:id="@+id/btnSimCall"
                             style="@style/Widget.MaterialComponents.Button.OutlinedButton"
                             android:layout_width="0dp"
-                            android:layout_height="36dp"
+                            android:layout_height="wrap_content"
                             android:layout_marginEnd="4dp"
                             android:layout_weight="1"
+                            android:minHeight="44dp"
                             android:minWidth="0dp"
                             android:paddingHorizontal="6dp"
-                            android:singleLine="true"
+                            android:paddingVertical="6dp"
                             android:text="Sim Call"
                             android:textSize="10sp" />
 
@@ -1126,12 +1353,13 @@
                             android:id="@+id/btnSimEndCall"
                             style="@style/Widget.MaterialComponents.Button.OutlinedButton"
                             android:layout_width="0dp"
-                            android:layout_height="36dp"
+                            android:layout_height="wrap_content"
                             android:layout_marginEnd="4dp"
                             android:layout_weight="1"
+                            android:minHeight="44dp"
                             android:minWidth="0dp"
                             android:paddingHorizontal="6dp"
-                            android:singleLine="true"
+                            android:paddingVertical="6dp"
                             android:text="End Sim Call"
                             android:textSize="10sp" />
 
@@ -1139,11 +1367,12 @@
                             android:id="@+id/btnVerifyNotifLoop"
                             style="@style/Widget.MaterialComponents.Button.OutlinedButton"
                             android:layout_width="0dp"
-                            android:layout_height="36dp"
+                            android:layout_height="wrap_content"
                             android:layout_weight="1.3"
+                            android:minHeight="44dp"
                             android:minWidth="0dp"
-                            android:paddingHorizontal="6dp"
-                            android:singleLine="true"
+                            android:paddingHorizontal="8dp"
+                            android:paddingVertical="6dp"
                             android:text="Verify Notif Loop"
                             android:textSize="10sp" />
                     </LinearLayout>
@@ -1172,9 +1401,11 @@
 
         <!-- Counters Card -->
         <androidx.cardview.widget.CardView
+            android:id="@+id/cardCounters"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginBottom="10dp"
+            app:cardBackgroundColor="#FFFFFF"
             app:cardCornerRadius="8dp"
             app:cardElevation="3dp">
 
@@ -1206,9 +1437,11 @@
 
         <!-- Latest Outgoing Navigation Payload Card -->
         <androidx.cardview.widget.CardView
+            android:id="@+id/cardNavTelemetryJson"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginBottom="10dp"
+            app:cardBackgroundColor="#FFFFFF"
             app:cardCornerRadius="8dp"
             app:cardElevation="3dp">
 
@@ -1243,9 +1476,11 @@
 
         <!-- Command & Ack Log Card -->
         <androidx.cardview.widget.CardView
+            android:id="@+id/cardCommandLogs"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginBottom="10dp"
+            app:cardBackgroundColor="#FFFFFF"
             app:cardCornerRadius="8dp"
             app:cardElevation="3dp">
 
@@ -1277,8 +1512,10 @@
 
         <!-- Diagnostic History Log Card -->
         <androidx.cardview.widget.CardView
+            android:id="@+id/cardDiagnosticLogs"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
+            app:cardBackgroundColor="#FFFFFF"
             app:cardCornerRadius="8dp"
             app:cardElevation="3dp">
 

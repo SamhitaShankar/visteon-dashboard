@@ -5,6 +5,7 @@ import android.app.Application;
 import org.maplibre.android.BuildConfig;
 import org.maplibre.android.MapLibre;
 import org.maplibre.navigation.android.example.visteon.comm.VisteonCommCoordinator;
+import org.maplibre.navigation.android.example.visteon.settings.VisteonAppPreferences;
 
 import timber.log.Timber;
 
@@ -18,6 +19,7 @@ public class NavigationApplication extends Application {
       Timber.plant(new Timber.DebugTree());
     }
 
+    VisteonAppPreferences.INSTANCE.init(this);
     MapLibre.getInstance(getApplicationContext());
     VisteonCommCoordinator.INSTANCE.init(this);
   }

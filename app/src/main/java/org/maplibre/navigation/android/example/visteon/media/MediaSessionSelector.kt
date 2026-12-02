@@ -15,13 +15,25 @@ object MediaSessionSelector {
         val lastUpdateMs: Long
     )
 
+    fun isValidSessionCandidate(candidate: SessionCandidate): Boolean {
+        return when (candidate.playbackState) {
+            MediaPlaybackState.PLAYING,
+            MediaPlaybackState.BUFFERING,
+            MediaPlaybackState.PAUSED -> true
+            MediaPlaybackState.STOPPED,
+            MediaPlaybackState.ERROR,
+            MediaPlaybackState.UNAVAILABLE -> false
+        }
+    }
+
     fun selectBestSession(
         candidates: List<SessionCandidate>,
         currentSelectedTokenId: String?
     ): SessionCandidate? {
-        if (candidates.isEmpty()) return null
+        val valid = candidates.filter(::isValidSessionCandidate)
+        if (valid.isEmpty()) return null
 
-        return candidates.maxWithOrNull(
+        return valid.maxWithOrNull(
             compareBy<SessionCandidate>(
                 { priorityScore(it.playbackState) },
                 { if (it.tokenId == currentSelectedTokenId && it.playbackState == MediaPlaybackState.PLAYING) 1 else 0 },

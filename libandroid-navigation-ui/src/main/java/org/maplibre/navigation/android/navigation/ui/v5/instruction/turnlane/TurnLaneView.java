@@ -6,6 +6,7 @@ import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.vectordrawable.graphics.drawable.VectorDrawableCompat;
 import androidx.appcompat.widget.AppCompatImageView;
+import android.text.TextUtils;
 import android.util.AttributeSet;
 
 import org.maplibre.navigation.core.models.BannerComponents;
@@ -57,17 +58,21 @@ public class TurnLaneView extends AppCompatImageView {
   }
 
   private boolean hasInvalidData(@NonNull BannerComponents lane) {
-    return lane.getDirections() == null || lane.getActive() == null;
+    return lane.getDirections() == null || lane.getDirections().isEmpty();
   }
 
   @NonNull
   private TurnLaneViewData buildTurnLaneViewData(@NonNull BannerComponents lane, @NonNull String maneuverModifier) {
     StringBuilder builder = new StringBuilder();
     for (String indication : lane.getDirections()) {
-      builder.append(indication);
+      String normalized = TurnLaneResolver.normalizeIndication(indication);
+      if (normalized != null) {
+        builder.append(normalized);
+      }
     }
     String laneIndications = builder.toString();
-    return new TurnLaneViewData(laneIndications, maneuverModifier);
+    String effectiveModifier = !TextUtils.isEmpty(lane.getText()) ? lane.getText() : maneuverModifier;
+    return new TurnLaneViewData(laneIndications, effectiveModifier);
   }
 
   @Nullable
@@ -85,7 +90,8 @@ public class TurnLaneView extends AppCompatImageView {
       getResources(), resId, getContext().getTheme()
     );
     setImageDrawable(turnLaneDrawable);
-    setAlpha(!lane.getActive() ? HALF_OPACITY : FULL_OPACITY);
+    boolean isRecommended = Boolean.TRUE.equals(lane.getActive());
+    setAlpha(isRecommended ? FULL_OPACITY : HALF_OPACITY);
     setScaleX(drawData.shouldBeFlipped() ? SCALE_FLIPPED : SCALE_NORMAL);
   }
 }

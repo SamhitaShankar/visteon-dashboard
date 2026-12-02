@@ -21,6 +21,7 @@ import org.maplibre.navigation.android.example.visteon.ble.BleArtworkMetaPayload
 import org.maplibre.navigation.android.example.visteon.ble.BleCommandDispatcher
 import org.maplibre.navigation.android.example.visteon.ble.BleCommandName
 import org.maplibre.navigation.android.example.visteon.ble.BleCommandResultPayload
+import org.maplibre.navigation.android.example.visteon.ble.BleConnectionState
 import org.maplibre.navigation.android.example.visteon.ble.BleDualMtuVerificationReport
 import org.maplibre.navigation.android.example.visteon.ble.BleMediaEnvelope
 import org.maplibre.navigation.android.example.visteon.ble.BleMessageType
@@ -72,6 +73,53 @@ import java.util.Locale
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.coroutines.resume
+
+enum class UserBluetoothStatus {
+    UNAVAILABLE,
+    PERMISSIONS_REQUIRED,
+    BLUETOOTH_OFF,
+    CONNECTED,
+    CONNECTING,
+    DISCONNECTED
+}
+
+data class UserConnectionSummary(
+    val status: UserBluetoothStatus,
+    val statusText: String,
+    val detailText: String
+)
+
+enum class ConnectionCardMode {
+    EMPTY,
+    CONNECTED,
+    CONNECTING,
+    RECONNECTING,
+    FAILED
+}
+
+data class ConnectionDashboardCardState(
+    val mode: ConnectionCardMode,
+    val title: String,
+    val subtitle: String,
+    val showDisconnectButton: Boolean,
+    val disconnectButtonLabel: String,
+    val showSecondaryAction: Boolean,
+    val secondaryActionLabel: String,
+    val targetAddress: String?,
+    val targetName: String?
+)
+
+data class ConnectionDeviceListItem(
+    val address: String,
+    val name: String,
+    val subtitle: String,
+    val isPaired: Boolean,
+    val isDiscovered: Boolean,
+    val isDashboardCompatible: Boolean,
+    val isAuthorized: Boolean,
+    val isConnected: Boolean,
+    val isConnecting: Boolean
+)
 
 data class VisteonCommUiState(
     val selectedTransport: VisteonTransportType = VisteonTransportType.BLUETOOTH_CLASSIC_RFCOMM,
@@ -296,6 +344,402 @@ object VisteonCommCoordinator : VisteonTransportCallbacks {
             lastTransferredArtworkId = null
         }
         refreshEnvironmentStatus()
+        when (state) {
+            BluetoothAdapter.STATE_OFF, BluetoothAdapter.STATE_TURNING_OFF -> {
+                _uiState.value = _uiState.value.copy(isBluetoothEnabled = false)
+            }
+            BluetoothAdapter.STATE_ON -> {
+                if (_uiState.value.isBluetoothAdapterAvailable) {
+                    _uiState.value = _uiState.value.copy(isBluetoothEnabled = true)
+                }
+            }
+        }
+    }
+
+    /**
+     * Resolves consistent, user-friendly Bluetooth connection status without internal protocol jargon.
+     */
+    fun resolveUserConnectionSummary(ui: VisteonCommUiState): UserConnectionSummary {
+        if (!ui.isBluetoothAdapterAvailable) {
+            return UserConnectionSummary(
+                status = UserBluetoothStatus.UNAVAILABLE,
+                statusText = "Bluetooth Unavailable",
+                detailText = "Bluetooth hardware unavailable"
+            )
+        }
+        if (!ui.hasPermissions) {
+            return UserConnectionSummary(
+                status = UserBluetoothStatus.PERMISSIONS_REQUIRED,
+                statusText = "Permissions Needed",
+                detailText = "Tap to grant permissions"
+            )
+        }
+        if (!ui.isBluetoothEnabled) {
+            return UserConnectionSummary(
+                status = UserBluetoothStatus.BLUETOOTH_OFF,
+                statusText = "Bluetooth Off",
+                detailText = "Turn on Bluetooth to connect"
+            )
+        }
+
+        val isClassic = ui.selectedTransport == VisteonTransportType.BLUETOOTH_CLASSIC_RFCOMM
+        return if (isClassic) {
+            val cs = ui.classicState
+            when (cs.connectionState) {
+                DashboardConnectionState.READY -> UserConnectionSummary(
+                    status = UserBluetoothStatus.CONNECTED,
+                    statusText = "Connected",
+                    detailText = cs.selectedDeviceName ?: cs.selectedDeviceAddress ?: "Visteon Device"
+                )
+                DashboardConnectionState.CONNECTING,
+                DashboardConnectionState.PAIRING,
+                DashboardConnectionState.RECONNECTING -> UserConnectionSummary(
+                    status = UserBluetoothStatus.CONNECTING,
+                    statusText = "Connecting...",
+                    detailText = cs.selectedDeviceName ?: "Connecting to dashboard"
+                )
+                else -> UserConnectionSummary(
+                    status = UserBluetoothStatus.DISCONNECTED,
+                    statusText = "Disconnected",
+                    detailText = "Tap to scan & connect"
+                )
+            }
+        } else {
+            val bs = ui.bleState
+            when (bs.connectionState) {
+                BleConnectionState.READY -> UserConnectionSummary(
+                    status = UserBluetoothStatus.CONNECTED,
+                    statusText = "Connected",
+                    detailText = bs.connectedDeviceName ?: bs.connectedDeviceAddress ?: "Visteon Device"
+                )
+                BleConnectionState.CONNECTING,
+                BleConnectionState.DISCOVERING,
+                BleConnectionState.RECONNECTING -> UserConnectionSummary(
+                    status = UserBluetoothStatus.CONNECTING,
+                    statusText = "Connecting...",
+                    detailText = bs.connectedDeviceName ?: "Connecting to dashboard"
+                )
+                else -> UserConnectionSummary(
+                    status = UserBluetoothStatus.DISCONNECTED,
+                    statusText = "Disconnected",
+                    detailText = "Tap to scan & connect"
+                )
+            }
+        }
+    }
+
+    /**
+     * Authoritative presentation state for the Connected Dashboard card on [VisteonConnectionActivity].
+     * Ensures stale device names and Disconnect actions never appear when disconnected or failed.
+     */
+    fun resolveConnectionCardState(ui: VisteonCommUiState): ConnectionDashboardCardState {
+        if (!ui.isBluetoothAdapterAvailable) {
+            return ConnectionDashboardCardState(
+                mode = ConnectionCardMode.EMPTY,
+                title = "No dashboard connected",
+                subtitle = "Bluetooth hardware unavailable",
+                showDisconnectButton = false,
+                disconnectButtonLabel = "Disconnect",
+                showSecondaryAction = false,
+                secondaryActionLabel = "Retry",
+                targetAddress = null,
+                targetName = null
+            )
+        }
+        if (!ui.hasPermissions) {
+            return ConnectionDashboardCardState(
+                mode = ConnectionCardMode.EMPTY,
+                title = "No dashboard connected",
+                subtitle = "Grant Bluetooth permissions to connect",
+                showDisconnectButton = false,
+                disconnectButtonLabel = "Disconnect",
+                showSecondaryAction = false,
+                secondaryActionLabel = "Retry",
+                targetAddress = null,
+                targetName = null
+            )
+        }
+        if (!ui.isBluetoothEnabled) {
+            return ConnectionDashboardCardState(
+                mode = ConnectionCardMode.EMPTY,
+                title = "No dashboard connected",
+                subtitle = "Turn on Bluetooth to connect",
+                showDisconnectButton = false,
+                disconnectButtonLabel = "Disconnect",
+                showSecondaryAction = false,
+                secondaryActionLabel = "Retry",
+                targetAddress = null,
+                targetName = null
+            )
+        }
+
+        val isClassic = ui.selectedTransport == VisteonTransportType.BLUETOOTH_CLASSIC_RFCOMM
+        return if (isClassic) {
+            val cs = ui.classicState
+            val addr = cs.selectedDeviceAddress
+            val name = cs.selectedDeviceName ?: addr
+            when (cs.connectionState) {
+                DashboardConnectionState.READY -> ConnectionDashboardCardState(
+                    mode = ConnectionCardMode.CONNECTED,
+                    title = name ?: "Visteon Dashboard",
+                    subtitle = "Connected",
+                    showDisconnectButton = true,
+                    disconnectButtonLabel = "Disconnect",
+                    showSecondaryAction = true,
+                    secondaryActionLabel = "Forget",
+                    targetAddress = addr,
+                    targetName = name
+                )
+                DashboardConnectionState.CONNECTING,
+                DashboardConnectionState.PAIRING -> ConnectionDashboardCardState(
+                    mode = ConnectionCardMode.CONNECTING,
+                    title = name ?: "Dashboard",
+                    subtitle = if (cs.connectionState == DashboardConnectionState.PAIRING) "Pairing..." else "Connecting...",
+                    showDisconnectButton = true,
+                    disconnectButtonLabel = "Cancel",
+                    showSecondaryAction = false,
+                    secondaryActionLabel = "Forget",
+                    targetAddress = addr,
+                    targetName = name
+                )
+                DashboardConnectionState.RECONNECTING -> ConnectionDashboardCardState(
+                    mode = ConnectionCardMode.RECONNECTING,
+                    title = name ?: "Dashboard",
+                    subtitle = "Reconnecting...",
+                    showDisconnectButton = true,
+                    disconnectButtonLabel = "Cancel",
+                    showSecondaryAction = false,
+                    secondaryActionLabel = "Forget",
+                    targetAddress = addr,
+                    targetName = name
+                )
+                else -> {
+                    val errMsg = cs.lastErrorMessage
+                    val retryAddr = cs.lastAttemptedAddress
+                    val retryName = cs.lastAttemptedName
+                    if (!errMsg.isNullOrBlank() && retryAddr != null) {
+                        ConnectionDashboardCardState(
+                            mode = ConnectionCardMode.FAILED,
+                            title = "No dashboard connected",
+                            subtitle = errMsg,
+                            showDisconnectButton = false,
+                            disconnectButtonLabel = "Disconnect",
+                            showSecondaryAction = true,
+                            secondaryActionLabel = "Retry",
+                            targetAddress = retryAddr,
+                            targetName = retryName
+                        )
+                    } else {
+                        ConnectionDashboardCardState(
+                            mode = ConnectionCardMode.EMPTY,
+                            title = "No dashboard connected",
+                            subtitle = "Select a paired or discovered device below",
+                            showDisconnectButton = false,
+                            disconnectButtonLabel = "Disconnect",
+                            showSecondaryAction = false,
+                            secondaryActionLabel = "Retry",
+                            targetAddress = null,
+                            targetName = null
+                        )
+                    }
+                }
+            }
+        } else {
+            val bs = ui.bleState
+            val addr = bs.connectedDeviceAddress
+            val name = bs.connectedDeviceName ?: addr
+            when (bs.connectionState) {
+                BleConnectionState.READY -> ConnectionDashboardCardState(
+                    mode = ConnectionCardMode.CONNECTED,
+                    title = name ?: "Visteon Dashboard",
+                    subtitle = "Connected",
+                    showDisconnectButton = true,
+                    disconnectButtonLabel = "Disconnect",
+                    showSecondaryAction = true,
+                    secondaryActionLabel = "Forget",
+                    targetAddress = addr,
+                    targetName = name
+                )
+                BleConnectionState.CONNECTING,
+                BleConnectionState.DISCOVERING -> ConnectionDashboardCardState(
+                    mode = ConnectionCardMode.CONNECTING,
+                    title = name ?: "Dashboard",
+                    subtitle = "Connecting...",
+                    showDisconnectButton = true,
+                    disconnectButtonLabel = "Cancel",
+                    showSecondaryAction = false,
+                    secondaryActionLabel = "Forget",
+                    targetAddress = addr,
+                    targetName = name
+                )
+                BleConnectionState.RECONNECTING -> ConnectionDashboardCardState(
+                    mode = ConnectionCardMode.RECONNECTING,
+                    title = name ?: "Dashboard",
+                    subtitle = "Reconnecting...",
+                    showDisconnectButton = true,
+                    disconnectButtonLabel = "Cancel",
+                    showSecondaryAction = false,
+                    secondaryActionLabel = "Forget",
+                    targetAddress = addr,
+                    targetName = name
+                )
+                else -> {
+                    val errMsg = bs.lastErrorMessage
+                    val retryAddr = bs.lastAttemptedAddress
+                    val retryName = bs.lastAttemptedName
+                    if (!errMsg.isNullOrBlank() && retryAddr != null) {
+                        ConnectionDashboardCardState(
+                            mode = ConnectionCardMode.FAILED,
+                            title = "No dashboard connected",
+                            subtitle = errMsg,
+                            showDisconnectButton = false,
+                            disconnectButtonLabel = "Disconnect",
+                            showSecondaryAction = true,
+                            secondaryActionLabel = "Retry",
+                            targetAddress = retryAddr,
+                            targetName = retryName
+                        )
+                    } else {
+                        ConnectionDashboardCardState(
+                            mode = ConnectionCardMode.EMPTY,
+                            title = "No dashboard connected",
+                            subtitle = "Select a paired or discovered device below",
+                            showDisconnectButton = false,
+                            disconnectButtonLabel = "Disconnect",
+                            showSecondaryAction = false,
+                            secondaryActionLabel = "Retry",
+                            targetAddress = null,
+                            targetName = null
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    /**
+     * Merges paired and discovered devices for the active transport without duplicates,
+     * preserving evidence-based dashboard compatibility and clean status labels.
+     */
+    fun buildConnectionDeviceList(ui: VisteonCommUiState): List<ConnectionDeviceListItem> {
+        if (!ui.isBluetoothAdapterAvailable || !ui.hasPermissions || !ui.isBluetoothEnabled) {
+            return emptyList()
+        }
+
+        val isClassic = ui.selectedTransport == VisteonTransportType.BLUETOOTH_CLASSIC_RFCOMM
+        return if (isClassic) {
+            val cs = ui.classicState
+            val pairedMap = cs.pairedDevices.associateBy { it.address.uppercase() }
+            val discoveredMap = cs.discoveredDevices.associateBy { it.address.uppercase() }
+            val activeAddr = cs.selectedDeviceAddress?.uppercase()
+            val isReady = cs.connectionState == DashboardConnectionState.READY
+            val isConnectingState = cs.connectionState == DashboardConnectionState.CONNECTING ||
+                cs.connectionState == DashboardConnectionState.PAIRING ||
+                cs.connectionState == DashboardConnectionState.RECONNECTING
+
+            (pairedMap.keys + discoveredMap.keys).distinct().map { addr ->
+                val p = pairedMap[addr]
+                val d = discoveredMap[addr]
+                val isPaired = p != null || d?.isBonded == true
+                val isDiscovered = d != null
+                val isAuthorized = p?.isAuthorized == true || d?.isAuthorized == true
+                val displayName = listOfNotNull(p?.name, d?.name)
+                    .firstOrNull { it.isNotBlank() && !it.equals(addr, ignoreCase = true) }
+                    ?: p?.name?.takeIf { it.isNotBlank() }
+                    ?: d?.name?.takeIf { it.isNotBlank() }
+                    ?: addr
+                val connected = isReady && activeAddr == addr
+                val connecting = isConnectingState && activeAddr == addr
+                val compatible = connected
+
+                val metaParts = buildList {
+                    if (connected) add("Connected")
+                    else if (connecting) add(
+                        if (cs.connectionState == DashboardConnectionState.RECONNECTING) "Reconnecting..." else "Connecting..."
+                    )
+                    if (compatible) add("Visteon Dashboard")
+                    add(if (isPaired) "Paired" else "Available")
+                    if (isAuthorized && !connected) add("Remembered")
+                    d?.rssi?.let { add("$it dBm") }
+                    add(addr)
+                }
+
+                ConnectionDeviceListItem(
+                    address = addr,
+                    name = displayName,
+                    subtitle = metaParts.joinToString(" • "),
+                    isPaired = isPaired,
+                    isDiscovered = isDiscovered,
+                    isDashboardCompatible = compatible,
+                    isAuthorized = isAuthorized,
+                    isConnected = connected,
+                    isConnecting = connecting
+                )
+            }.sortedWith(
+                compareByDescending<ConnectionDeviceListItem> { it.isConnected }
+                    .thenByDescending { it.isConnecting }
+                    .thenByDescending { it.isDashboardCompatible }
+                    .thenByDescending { it.isPaired }
+                    .thenByDescending { it.isAuthorized }
+                    .thenBy { it.name.lowercase(Locale.US) }
+            )
+        } else {
+            val bs = ui.bleState
+            val bondedMap = bs.bondedDevices.associateBy { it.address.uppercase() }
+            val scanMap = bs.scanResults.associateBy { it.address.uppercase() }
+            val activeAddr = bs.connectedDeviceAddress?.uppercase()
+            val isReady = bs.connectionState == BleConnectionState.READY
+            val isConnectingState = bs.connectionState == BleConnectionState.CONNECTING ||
+                bs.connectionState == BleConnectionState.DISCOVERING ||
+                bs.connectionState == BleConnectionState.RECONNECTING
+
+            (bondedMap.keys + scanMap.keys).distinct().map { addr ->
+                val b = bondedMap[addr]
+                val s = scanMap[addr]
+                val isPaired = b != null || s?.isBonded == true
+                val isDiscovered = s != null
+                val isAuthorized = s?.isAuthorized == true || b?.isAuthorized == true
+                val connected = isReady && activeAddr == addr
+                val connecting = isConnectingState && activeAddr == addr
+                val compatible = (s?.hasVisteonService == true) || (b?.hasVisteonService == true) || connected
+                val displayName = listOfNotNull(s?.name, b?.name)
+                    .firstOrNull { it.isNotBlank() && it != "Unnamed BLE" && !it.equals(addr, ignoreCase = true) }
+                    ?: b?.name?.takeIf { it.isNotBlank() }
+                    ?: s?.name?.takeIf { it.isNotBlank() }
+                    ?: addr
+
+                val metaParts = buildList {
+                    if (connected) add("Connected")
+                    else if (connecting) add(
+                        if (bs.connectionState == BleConnectionState.RECONNECTING) "Reconnecting..." else "Connecting..."
+                    )
+                    if (compatible) add("Visteon Dashboard")
+                    add(if (isPaired) "Paired" else "Available")
+                    if (isAuthorized && !connected) add("Remembered")
+                    s?.rssi?.takeIf { it != 0 }?.let { add("$it dBm") }
+                    add(addr)
+                }
+
+                ConnectionDeviceListItem(
+                    address = addr,
+                    name = displayName,
+                    subtitle = metaParts.joinToString(" • "),
+                    isPaired = isPaired,
+                    isDiscovered = isDiscovered,
+                    isDashboardCompatible = compatible,
+                    isAuthorized = isAuthorized,
+                    isConnected = connected,
+                    isConnecting = connecting
+                )
+            }.sortedWith(
+                compareByDescending<ConnectionDeviceListItem> { it.isConnected }
+                    .thenByDescending { it.isConnecting }
+                    .thenByDescending { it.isDashboardCompatible }
+                    .thenByDescending { it.isPaired }
+                    .thenByDescending { it.isAuthorized }
+                    .thenBy { it.name.lowercase(Locale.US) }
+            )
+        }
     }
 
     fun setLiveTelemetryInspectionEnabled(enabled: Boolean) {

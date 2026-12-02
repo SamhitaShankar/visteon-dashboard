@@ -1,11 +1,13 @@
 package org.maplibre.navigation.android.navigation.ui.v5;
 
+import android.content.Intent;
 import android.content.SharedPreferences;
 import android.os.Bundle;
 import android.os.Parcelable;
 import android.preference.PreferenceManager;
 import androidx.annotation.Nullable;
 import androidx.appcompat.app.AppCompatActivity;
+import androidx.fragment.app.Fragment;
 
 import org.maplibre.navigation.android.navigation.ui.v5.listeners.NavigationCustomViewBinder;
 import org.maplibre.navigation.android.navigation.ui.v5.listeners.NavigationListener;
@@ -53,13 +55,26 @@ public class MapLibreNavigationActivity extends AppCompatActivity implements OnN
   }
 
   private NavigationView navigationView;
+  private boolean isFinishingSession = false;
 
   @Override
   protected void onCreate(@Nullable Bundle savedInstanceState) {
     setTheme(androidx.appcompat.R.style.Theme_AppCompat_NoActionBar);
     super.onCreate(savedInstanceState);
+
+    if (NavigationLauncher.extractRoute(this) == null) {
+      if (customNavigationListener != null) {
+        customNavigationListener.onCancelNavigation();
+      }
+      finishNavigation();
+      return;
+    }
+
     setContentView(R.layout.activity_navigation);
     navigationView = findViewById(R.id.navigationView);
+    if (customNavigationListener instanceof NavigationCustomViewBinder) {
+      ((NavigationCustomViewBinder) customNavigationListener).onAttachNavigationActivity(this);
+    }
     navigationView.onCreate(savedInstanceState);
     initialize();
 
@@ -76,63 +91,114 @@ public class MapLibreNavigationActivity extends AppCompatActivity implements OnN
   }
 
   @Override
+  protected void onNewIntent(Intent intent) {
+    super.onNewIntent(intent);
+    setIntent(intent);
+    if (navigationView == null && NavigationLauncher.extractRoute(this) == null) {
+      finishNavigation();
+      return;
+    }
+    if (customNavigationListener instanceof NavigationCustomViewBinder) {
+      ((NavigationCustomViewBinder) customNavigationListener).onAttachNavigationActivity(this);
+      if (navigationView != null) {
+        ((NavigationCustomViewBinder) customNavigationListener).onAttachNavigationView(navigationView);
+      }
+    }
+  }
+
+  @Override
   public void onStart() {
     super.onStart();
-    navigationView.onStart();
+    if (navigationView != null) {
+      navigationView.onStart();
+    }
   }
 
   @Override
   public void onResume() {
     super.onResume();
-    navigationView.onResume();
+    if (navigationView != null) {
+      navigationView.onResume();
+    }
   }
 
   @Override
   public void onLowMemory() {
     super.onLowMemory();
-    navigationView.onLowMemory();
-  }
-
-  @Override
-  public void onBackPressed() {
-    // If the navigation view didn't need to do anything, call super
-    if (!navigationView.onBackPressed()) {
-      super.onBackPressed();
+    if (navigationView != null) {
+      navigationView.onLowMemory();
     }
   }
 
   @Override
+  public void onBackPressed() {
+    if (navigationView != null && navigationView.onBackPressed()) {
+      return;
+    }
+    if (getSupportFragmentManager().getBackStackEntryCount() > 0) {
+      super.onBackPressed();
+      return;
+    }
+    if (customNavigationListener instanceof NavigationCustomViewBinder) {
+      ((NavigationCustomViewBinder) customNavigationListener).onReturnHomeRequested(this);
+      return;
+    }
+    super.onBackPressed();
+  }
+
+  @Override
   protected void onSaveInstanceState(Bundle outState) {
-    navigationView.onSaveInstanceState(outState);
+    if (navigationView != null) {
+      navigationView.onSaveInstanceState(outState);
+    }
     super.onSaveInstanceState(outState);
   }
 
   @Override
   protected void onRestoreInstanceState(Bundle savedInstanceState) {
     super.onRestoreInstanceState(savedInstanceState);
-    navigationView.onRestoreInstanceState(savedInstanceState);
+    if (navigationView != null) {
+      navigationView.onRestoreInstanceState(savedInstanceState);
+    }
   }
 
   @Override
   public void onPause() {
     super.onPause();
-    navigationView.onPause();
+    if (navigationView != null) {
+      navigationView.onPause();
+    }
   }
 
   @Override
   public void onStop() {
     super.onStop();
-    navigationView.onStop();
+    if (navigationView != null) {
+      navigationView.onStop();
+    }
   }
 
   @Override
   protected void onDestroy() {
     super.onDestroy();
-    navigationView.onDestroy();
+    if (!isChangingConfigurations() && customNavigationListener instanceof NavigationCustomViewBinder) {
+      ((NavigationCustomViewBinder) customNavigationListener).onDetachNavigationActivity(this);
+    }
+    if (navigationView != null) {
+      navigationView.onDestroy();
+    }
   }
 
   @Override
   public void onNavigationReady(boolean isRunning) {
+    if (navigationView == null) {
+      return;
+    }
+    DirectionsRoute route = NavigationLauncher.extractRoute(this);
+    if (route == null) {
+      finishNavigation();
+      return;
+    }
     NavigationViewOptions.Builder options = NavigationViewOptions.builder();
     options.navigationListener(this);
     if (customProgressChangeListener != null) {
@@ -144,7 +210,7 @@ public class MapLibreNavigationActivity extends AppCompatActivity implements OnN
     if (customRouteListener != null) {
       options.routeListener(customRouteListener);
     }
-    extractRoute(options);
+    options.directionsRoute(route);
     extractConfiguration(options);
     options.navigationOptions(new MapLibreNavigationOptions());
     navigationView.startNavigation(options.build());
@@ -155,6 +221,13 @@ public class MapLibreNavigationActivity extends AppCompatActivity implements OnN
 
   @Override
   public void onCancelNavigation() {
+    if (isFinishingSession) {
+      return;
+    }
+    isFinishingSession = true;
+    if (navigationView != null) {
+      navigationView.stopNavigation();
+    }
     if (customNavigationListener != null) {
       customNavigationListener.onCancelNavigation();
     }
@@ -163,6 +236,13 @@ public class MapLibreNavigationActivity extends AppCompatActivity implements OnN
 
   @Override
   public void onNavigationFinished() {
+    if (isFinishingSession) {
+      return;
+    }
+    isFinishingSession = true;
+    if (navigationView != null) {
+      navigationView.stopNavigation();
+    }
     if (customNavigationListener != null) {
       customNavigationListener.onNavigationFinished();
     }
@@ -181,11 +261,6 @@ public class MapLibreNavigationActivity extends AppCompatActivity implements OnN
     } else {
       navigationView.initialize(this);
     }
-  }
-
-  private void extractRoute(NavigationViewOptions.Builder options) {
-    DirectionsRoute route = NavigationLauncher.extractRoute(this);
-    options.directionsRoute(route);
   }
 
   private void extractConfiguration(NavigationViewOptions.Builder options) {

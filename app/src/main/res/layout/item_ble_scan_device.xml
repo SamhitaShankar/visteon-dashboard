@@ -4,15 +4,19 @@
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
     android:layout_marginBottom="8dp"
-    app:cardCornerRadius="6dp"
-    app:cardElevation="2dp">
+    app:cardBackgroundColor="@color/visteon_surface"
+    app:cardCornerRadius="12dp"
+    app:cardElevation="1dp">
 
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
+        android:background="@drawable/bg_light_card"
         android:gravity="center_vertical"
+        android:minHeight="60dp"
         android:orientation="horizontal"
-        android:padding="10dp">
+        android:paddingHorizontal="12dp"
+        android:paddingVertical="10dp">
 
         <LinearLayout
             android:layout_width="0dp"
@@ -24,7 +28,7 @@
                 android:id="@+id/tvDeviceName"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:textColor="#212121"
+                android:textColor="@color/visteon_text_primary"
                 android:textSize="14sp"
                 android:textStyle="bold" />
 
@@ -34,7 +38,7 @@
                 android:layout_height="wrap_content"
                 android:layout_marginTop="2dp"
                 android:fontFamily="monospace"
-                android:textColor="#616161"
+                android:textColor="@color/visteon_text_secondary"
                 android:textSize="11sp" />
         </LinearLayout>
 
@@ -44,17 +48,25 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:minWidth="0dp"
+            android:minHeight="48dp"
             android:text="Revoke"
-            android:textColor="#D32F2F"
-            android:textSize="11sp"
+            android:textAllCaps="false"
+            android:textColor="@color/visteon_danger"
+            android:textSize="12sp"
             android:visibility="gone" />
 
         <Button
             android:id="@+id/btnConnectDevice"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:layout_marginStart="4dp"
+            android:layout_marginStart="6dp"
+            android:backgroundTint="@color/visteon_primary"
+            android:minHeight="48dp"
             android:text="Connect"
-            android:textSize="11sp" />
+            android:textAllCaps="false"
+            android:textColor="#FFFFFF"
+            android:textSize="12sp"
+            android:textStyle="bold"
+            app:cornerRadius="10dp" />
     </LinearLayout>
 </androidx.cardview.widget.CardView>

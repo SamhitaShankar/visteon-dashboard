@@ -395,6 +395,33 @@ object BleProtocolCodec {
         }
     }
 
+    fun encodeAnalogTelemetryEnvelope(
+        messageId: Int,
+        payload: BleAnalogTelemetryPayload,
+        maxMessageBytes: Int = VisteonBleConstants.MAX_MESSAGE_BYTES
+    ): ByteArray {
+        val envelope = BleAnalogTelemetryEnvelope(
+            version = VisteonBleConstants.PROTOCOL_VERSION,
+            messageId = messageId,
+            type = BleMessageType.ANALOG_TELEMETRY,
+            payload = payload
+        )
+        return encodeBoundedJson(json.encodeToString(envelope), maxMessageBytes)
+    }
+
+    fun decodeAnalogTelemetryEnvelope(
+        bytes: ByteArray,
+        maxMessageBytes: Int = VisteonBleConstants.MAX_MESSAGE_BYTES
+    ): Result<BleAnalogTelemetryEnvelope> {
+        return runCatching {
+            val header = decodeHeader(bytes, maxMessageBytes).getOrThrow()
+            require(header.type == BleMessageType.ANALOG_TELEMETRY) {
+                "Expected type '${BleMessageType.ANALOG_TELEMETRY}', got '${header.type}'"
+            }
+            json.decodeFromString<BleAnalogTelemetryEnvelope>(bytes.decodeToString())
+        }
+    }
+
     fun decodeDeviceInfo(bytes: ByteArray): Result<BleDeviceInfoPayload> {
         if (bytes.isEmpty() || bytes.size > VisteonBleConstants.MAX_MESSAGE_BYTES) {
             return Result.failure(IllegalArgumentException("DeviceInfo size out of bounds: ${bytes.size}"))

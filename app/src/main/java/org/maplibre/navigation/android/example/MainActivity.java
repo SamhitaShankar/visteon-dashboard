@@ -16,6 +16,7 @@ import androidx.recyclerview.widget.RecyclerView;
 import org.maplibre.android.location.permissions.PermissionsListener;
 import org.maplibre.android.location.permissions.PermissionsManager;
 import org.maplibre.navigation.android.example.visteon.ble.VisteonBleDiagnosticsActivity;
+import org.maplibre.navigation.android.example.visteon.ui.VisteonHomeDashboardController;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -23,6 +24,7 @@ import java.util.List;
 public class MainActivity extends AppCompatActivity implements PermissionsListener {
     private RecyclerView recyclerView;
     private PermissionsManager permissionsManager;
+    private VisteonHomeDashboardController homeController;
     private ArrayList<SampleItem> list = new ArrayList<>();
 
     @Override
@@ -82,11 +84,22 @@ public class MainActivity extends AppCompatActivity implements PermissionsListen
         RecyclerView.Adapter adapter = new MainAdapter(list);
         recyclerView.setAdapter(adapter);
 
+        homeController = new VisteonHomeDashboardController(this);
+        homeController.attach();
+
         // Check for location permission
         permissionsManager = new PermissionsManager(this);
         if (!PermissionsManager.areLocationPermissionsGranted(this)) {
             recyclerView.setEnabled(false);
             permissionsManager.requestLocationPermissions(this);
+        }
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        if (homeController != null) {
+            homeController.onResume();
         }
     }
 

@@ -38,12 +38,21 @@
         <item name="navigationViewMapStyle">@string/navigation_guidance_day</item>
     </style>
 
-    <!-- Base application theme. -->
-    <style name="AppTheme" parent="Theme.AppCompat.Light.DarkActionBar">
-        <!-- Customize your theme here. -->
-        <item name="colorPrimary">@color/colorPrimary</item>
-        <item name="colorPrimaryDark">@color/colorPrimaryDark</item>
-        <item name="colorAccent">@color/colorAccent</item>
+    <!-- Base application theme: Complete Light Automotive Companion Theme -->
+    <style name="AppTheme" parent="Theme.MaterialComponents.Light.NoActionBar">
+        <item name="colorPrimary">@color/visteon_primary</item>
+        <item name="colorPrimaryVariant">@color/visteon_primary_dark</item>
+        <item name="colorOnPrimary">#FFFFFF</item>
+        <item name="colorSecondary">@color/visteon_primary_bright</item>
+        <item name="colorOnSecondary">#FFFFFF</item>
+        <item name="colorPrimaryDark">@color/visteon_bg</item>
+        <item name="colorAccent">@color/visteon_primary</item>
+        <item name="android:windowBackground">@color/visteon_bg</item>
+        <item name="android:statusBarColor">@color/visteon_surface</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:navigationBarColor">@color/visteon_surface</item>
+        <item name="android:textColorPrimary">@color/visteon_text_primary</item>
+        <item name="android:textColorSecondary">@color/visteon_text_secondary</item>
     </style>
 
     <style name="TestNavigationViewDark" parent="NavigationViewDark">

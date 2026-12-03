@@ -5,15 +5,15 @@
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
     android:layout_margin="12dp"
-    app:cardBackgroundColor="#CC1E1E24"
-    app:cardCornerRadius="8dp"
-    app:cardElevation="12dp">
+    app:cardBackgroundColor="#F5FFFFFF"
+    app:cardCornerRadius="14dp"
+    app:cardElevation="8dp">
 
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:orientation="vertical"
-        android:padding="10dp">
+        android:padding="12dp">
 
         <!-- Header Row with Expand/Collapse Toggle -->
         <LinearLayout
@@ -21,15 +21,16 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:gravity="center_vertical"
+            android:minHeight="36dp"
             android:orientation="horizontal">
 
             <TextView
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
                 android:layout_weight="1"
-                android:fontFamily="monospace"
-                android:text="VISTEON TELEMETRY HUD"
-                android:textColor="#00E5FF"
+                android:letterSpacing="0.05"
+                android:text="VISTEON TELEMETRY"
+                android:textColor="@color/visteon_primary"
                 android:textSize="12sp"
                 android:textStyle="bold" />
 
@@ -37,13 +38,13 @@
                 android:id="@+id/tvToggleState"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:background="#33FFFFFF"
-                android:fontFamily="monospace"
-                android:paddingHorizontal="6dp"
-                android:paddingVertical="2dp"
+                android:background="@drawable/bg_light_tab_unselected"
+                android:paddingHorizontal="10dp"
+                android:paddingVertical="4dp"
                 android:text="COLLAPSE [-]"
-                android:textColor="#FFFFFF"
-                android:textSize="10sp" />
+                android:textColor="@color/visteon_text_secondary"
+                android:textSize="10sp"
+                android:textStyle="bold" />
         </LinearLayout>
 
         <!-- Collapsible Content Section -->
@@ -51,80 +52,77 @@
             android:id="@+id/telemetryContentLayout"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="6dp"
+            android:layout_marginTop="8dp"
             android:orientation="vertical">
 
             <TextView
                 android:id="@+id/tvStatus"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:fontFamily="monospace"
                 android:text="Status: IDLE"
-                android:textColor="#FFFFFF"
-                android:textSize="11sp" />
+                android:textColor="@color/visteon_text_primary"
+                android:textSize="12sp"
+                android:textStyle="bold" />
 
             <TextView
                 android:id="@+id/tvDestination"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:fontFamily="monospace"
+                android:layout_marginTop="2dp"
                 android:text="Destination: --"
-                android:textColor="#80D8FF"
-                android:textSize="11sp" />
+                android:textColor="@color/visteon_primary"
+                android:textSize="12sp" />
 
             <TextView
                 android:id="@+id/tvManeuver"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:fontFamily="monospace"
+                android:layout_marginTop="2dp"
                 android:text="Maneuver: --"
-                android:textColor="#FFD54F"
+                android:textColor="@color/visteon_text_primary"
                 android:textSize="11sp" />
 
             <TextView
                 android:id="@+id/tvStepDistance"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:fontFamily="monospace"
                 android:text="Turn Dist: --"
-                android:textColor="#81C784"
-                android:textSize="11sp" />
+                android:textColor="@color/visteon_success"
+                android:textSize="11sp"
+                android:textStyle="bold" />
 
             <TextView
                 android:id="@+id/tvStreet"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:fontFamily="monospace"
                 android:text="Current Rd: --"
-                android:textColor="#FFFFFF"
+                android:textColor="@color/visteon_text_primary"
                 android:textSize="11sp" />
 
             <TextView
                 android:id="@+id/tvInstruction"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:fontFamily="monospace"
                 android:text="Next Rd: --"
-                android:textColor="#B0BEC5"
+                android:textColor="@color/visteon_text_secondary"
                 android:textSize="11sp" />
 
             <TextView
                 android:id="@+id/tvRemaining"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:fontFamily="monospace"
                 android:text="Remaining: --"
-                android:textColor="#64B5F6"
+                android:textColor="@color/visteon_text_primary"
                 android:textSize="11sp" />
 
             <TextView
                 android:id="@+id/tvEta"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:fontFamily="monospace"
                 android:text="ETA: --"
-                android:textColor="#BA68C8"
-                android:textSize="11sp" />
+                android:textColor="@color/visteon_primary_dark"
+                android:textSize="11sp"
+                android:textStyle="bold" />
 
             <TextView
                 android:id="@+id/tvGps"
@@ -132,8 +130,8 @@
                 android:layout_height="wrap_content"
                 android:fontFamily="monospace"
                 android:text="GPS: --"
-                android:textColor="#90A4AE"
-                android:textSize="11sp" />
+                android:textColor="@color/visteon_text_secondary"
+                android:textSize="10sp" />
 
             <TextView
                 android:id="@+id/tvTimestamp"
@@ -141,22 +139,22 @@
                 android:layout_height="wrap_content"
                 android:fontFamily="monospace"
                 android:text="Updated: --"
-                android:textColor="#78909C"
+                android:textColor="@color/visteon_text_muted"
                 android:textSize="10sp" />
 
-            <!-- Compact Day 5A Diagnostic Notification / Call Preview -->
+            <!-- Compact Diagnostic Notification / Call Preview -->
             <TextView
                 android:id="@+id/tvNotifOverlayPreview"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="4dp"
-                android:background="#44263238"
+                android:layout_marginTop="6dp"
+                android:background="@color/visteon_warning_soft"
                 android:ellipsize="end"
-                android:fontFamily="monospace"
                 android:maxLines="2"
-                android:padding="4dp"
-                android:textColor="#FFEB3B"
-                android:textSize="10sp"
+                android:padding="6dp"
+                android:textColor="@color/visteon_warning"
+                android:textSize="11sp"
+                android:textStyle="bold"
                 android:visibility="gone" />
 
             <!-- Developer-Only Trigger to Test Off-Route and Valhalla Rerouting -->
@@ -165,39 +163,35 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="8dp"
-                android:minHeight="48dp"
-                android:backgroundTint="#D32F2F"
-                android:fontFamily="monospace"
+                android:backgroundTint="@color/visteon_danger"
                 android:gravity="center"
-                android:insetTop="0dp"
-                android:insetBottom="0dp"
                 android:maxLines="1"
-                android:paddingHorizontal="12dp"
-                android:paddingVertical="8dp"
-                android:text="[TEST] SIMULATE OFF-ROUTE"
+                android:minHeight="48dp"
+                android:paddingHorizontal="14dp"
+                android:text="Simulate Off-Route"
+                android:textAllCaps="false"
                 android:textColor="#FFFFFF"
-                android:textSize="11sp"
-                android:visibility="gone" />
+                android:textSize="12sp"
+                android:visibility="gone"
+                app:cornerRadius="10dp" />
 
-            <!-- Debug-Only Shortcut to In-Place BLE Diagnostics Overlay -->
+            <!-- Debug-Only Shortcut to In-Place Bluetooth Diagnostics Overlay -->
             <Button
                 android:id="@+id/btnOpenBleDiagnostics"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="6dp"
-                android:minHeight="48dp"
-                android:backgroundTint="#1565C0"
-                android:fontFamily="monospace"
+                android:backgroundTint="@color/visteon_primary"
                 android:gravity="center"
-                android:insetTop="0dp"
-                android:insetBottom="0dp"
                 android:maxLines="1"
-                android:paddingHorizontal="12dp"
-                android:paddingVertical="8dp"
-                android:text="[DEBUG] BT DIAGNOSTICS"
+                android:minHeight="48dp"
+                android:paddingHorizontal="14dp"
+                android:text="Bluetooth &amp; Cluster"
+                android:textAllCaps="false"
                 android:textColor="#FFFFFF"
-                android:textSize="11sp"
-                android:visibility="gone" />
+                android:textSize="12sp"
+                android:visibility="gone"
+                app:cornerRadius="10dp" />
         </LinearLayout>
     </LinearLayout>
 </androidx.cardview.widget.CardView>

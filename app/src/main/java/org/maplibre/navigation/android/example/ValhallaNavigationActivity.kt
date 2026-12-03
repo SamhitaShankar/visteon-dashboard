@@ -1,6 +1,9 @@
 package org.maplibre.navigation.android.example
 
 import android.annotation.SuppressLint
+import android.content.Intent
+import android.content.res.ColorStateList
+import android.graphics.Color
 import android.os.Bundle
 import android.text.Editable
 import android.text.TextWatcher
@@ -8,7 +11,9 @@ import android.view.View
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
 import androidx.appcompat.app.AppCompatActivity
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.recyclerview.widget.LinearLayoutManager
 import com.google.android.material.snackbar.Snackbar
 import kotlinx.coroutines.Job
@@ -26,7 +31,12 @@ import org.maplibre.android.maps.MapLibreMap
 import org.maplibre.android.maps.OnMapReadyCallback
 import org.maplibre.android.maps.Style
 import org.maplibre.navigation.android.example.databinding.ActivityNavigationUiBinding
+import org.maplibre.navigation.android.example.visteon.ble.BleConnectionState
+import org.maplibre.navigation.android.example.visteon.ble.VisteonBleDiagnosticsActivity
 import org.maplibre.navigation.android.example.visteon.bridge.VisteonNavigationBridge
+import org.maplibre.navigation.android.example.visteon.comm.DashboardConnectionState
+import org.maplibre.navigation.android.example.visteon.comm.VisteonCommCoordinator
+import org.maplibre.navigation.android.example.visteon.comm.VisteonTransportType
 import org.maplibre.navigation.android.example.visteon.route.ValhallaRoutingService
 import org.maplibre.navigation.android.example.visteon.search.PhotonSearchService
 import org.maplibre.navigation.android.example.visteon.search.VisteonSearchAdapter
@@ -128,6 +138,38 @@ class ValhallaNavigationActivity :
         }
 
         setupDestinationSearch()
+        setupDashboardConnectionChip()
+    }
+
+    private fun setupDashboardConnectionChip() {
+        binding.chipMapBtStatusContainer.setOnClickListener {
+            val intent = Intent(this, VisteonBleDiagnosticsActivity::class.java)
+            intent.putExtra(VisteonBleDiagnosticsActivity.EXTRA_INITIAL_TAB, 0)
+            startActivity(intent)
+        }
+
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                VisteonCommCoordinator.uiState.collect { ui ->
+                    val isClassic = ui.selectedTransport == VisteonTransportType.BLUETOOTH_CLASSIC_RFCOMM
+                    val isReady = if (isClassic) {
+                        ui.classicState.connectionState == DashboardConnectionState.READY
+                    } else {
+                        ui.bleState.connectionState == BleConnectionState.READY
+                    }
+                    val peerName = if (isClassic) ui.classicState.selectedDeviceName else ui.bleState.connectedDeviceName
+                    if (isReady) {
+                        binding.chipMapBtStatus.text = "Connected • ${peerName ?: "Dashboard"}"
+                        binding.chipMapBtStatus.setTextColor(Color.parseColor("#15803D"))
+                        binding.ivMapBtIcon.imageTintList = ColorStateList.valueOf(Color.parseColor("#15803D"))
+                    } else {
+                        binding.chipMapBtStatus.text = "Dashboard Disconnected"
+                        binding.chipMapBtStatus.setTextColor(Color.parseColor("#475569"))
+                        binding.ivMapBtIcon.imageTintList = ColorStateList.valueOf(Color.parseColor("#64748B"))
+                    }
+                }
+            }
+        }
     }
 
     private fun cancelPendingRouteCalculation() {

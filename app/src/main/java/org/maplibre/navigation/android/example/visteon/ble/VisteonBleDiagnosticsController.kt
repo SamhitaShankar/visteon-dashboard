@@ -5,6 +5,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.res.ColorStateList
 import android.graphics.Color
 import android.os.SystemClock
 import android.view.View
@@ -25,13 +26,20 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import org.maplibre.navigation.android.example.BuildConfig
+import org.maplibre.navigation.android.example.R
 import org.maplibre.navigation.android.example.databinding.ActivityVisteonBleDiagnosticsBinding
+import org.maplibre.navigation.android.example.visteon.calls.PhoneCallStatus
+import org.maplibre.navigation.android.example.visteon.calls.PhoneCallsUiState
+import org.maplibre.navigation.android.example.visteon.calls.VisteonCallMonitorManager
 import org.maplibre.navigation.android.example.visteon.classic.ClassicDeviceAdapter
 import org.maplibre.navigation.android.example.visteon.classic.RfcommVerificationReport
 import org.maplibre.navigation.android.example.visteon.comm.DashboardConnectionState
 import org.maplibre.navigation.android.example.visteon.comm.VisteonCommCoordinator
 import org.maplibre.navigation.android.example.visteon.comm.VisteonCommUiState
 import org.maplibre.navigation.android.example.visteon.comm.VisteonTransportType
+import org.maplibre.navigation.android.example.visteon.fuel.PetrolPumpDiscoveryStatus
+import org.maplibre.navigation.android.example.visteon.fuel.PetrolPumpUiState
+import org.maplibre.navigation.android.example.visteon.fuel.VisteonPetrolPumpManager
 import org.maplibre.navigation.android.example.visteon.media.ArtworkTransferState
 import org.maplibre.navigation.android.example.visteon.media.MediaPlaybackState
 import org.maplibre.navigation.android.example.visteon.media.VisteonMediaManager
@@ -42,6 +50,14 @@ import org.maplibre.navigation.android.example.visteon.notifications.Notificatio
 import org.maplibre.navigation.android.example.visteon.notifications.NotificationSoundMode
 import org.maplibre.navigation.android.example.visteon.notifications.SupportedAppCategory
 import org.maplibre.navigation.android.example.visteon.notifications.VisteonNotificationManager
+import org.maplibre.navigation.android.example.visteon.phone.PhoneNotificationsUiState
+import org.maplibre.navigation.android.example.visteon.phone.VisteonPhoneNotificationsManager
+import org.maplibre.navigation.android.example.visteon.sensors.AnalogSensorsUiState
+import org.maplibre.navigation.android.example.visteon.sensors.BatteryAlertLevel
+import org.maplibre.navigation.android.example.visteon.sensors.VisteonAnalogSensorManager
+import org.maplibre.navigation.android.example.visteon.ui.NearbyPetrolPumpsAdapter
+import org.maplibre.navigation.android.example.visteon.ui.PhoneCallsAdapter
+import org.maplibre.navigation.android.example.visteon.ui.PhoneNotificationsAdapter
 import java.util.Locale
 
 /**
@@ -56,8 +72,17 @@ class VisteonBleDiagnosticsController(
     private val lifecycleOwner: LifecycleOwner,
     private val onRequestPermissions: () -> Unit,
     private val onRequestBluetoothEnable: () -> Unit,
-    private val onCloseRequested: (() -> Unit)? = null
+    private val onCloseRequested: (() -> Unit)? = null,
+    private val onRequestCallPermissions: (() -> Unit)? = null,
+    private val onRequestLocationPermissions: (() -> Unit)? = null,
+    private val initialTabIndex: Int = 0
 ) : DefaultLifecycleObserver {
+
+    private var selectedTabIndex: Int = initialTabIndex.coerceIn(0, 5)
+    private lateinit var phoneNotificationsAdapter: PhoneNotificationsAdapter
+    private lateinit var phoneCallsAdapter: PhoneCallsAdapter
+    private lateinit var petrolPumpsAdapter: NearbyPetrolPumpsAdapter
+    private var isTrackingFuelThresholdSeek = false
 
     private lateinit var bleDeviceAdapter: BleScanDeviceAdapter
     private lateinit var classicPairedAdapter: ClassicDeviceAdapter
@@ -80,12 +105,134 @@ class VisteonBleDiagnosticsController(
     fun attach() {
         VisteonCommCoordinator.init(context)
         lifecycleOwner.lifecycle.addObserver(this)
+        setupTabs()
         setupDeviceLists()
         setupControls()
+        setupDedicatedNotificationsControls()
+        setupDedicatedCallsControls()
+        setupAnalogSensorsAndFuelControls()
         setupMediaDiagnosticsControls()
         setupNotificationDiagnosticsControls()
         setupDebugLoopbackControls()
         observeCommState()
+    }
+
+    private fun setupTabs() {
+        binding.tabDiagConnect.setOnClickListener { selectTab(0) }
+        binding.tabDiagNotifications.setOnClickListener { selectTab(1) }
+        binding.tabDiagCalls.setOnClickListener { selectTab(2) }
+        binding.tabDiagSensors.setOnClickListener { selectTab(3) }
+        binding.tabDiagMediaAlerts.setOnClickListener { selectTab(4) }
+        binding.tabDiagDevLogs.setOnClickListener { selectTab(5) }
+        selectTab(selectedTabIndex)
+    }
+
+    private fun selectTab(index: Int) {
+        selectedTabIndex = index.coerceIn(0, 5)
+        binding.tabContainerConnect.visibility = if (selectedTabIndex == 0) View.VISIBLE else View.GONE
+        binding.tabContainerPhoneNotifications.visibility = if (selectedTabIndex == 1) View.VISIBLE else View.GONE
+        binding.tabContainerPhoneCalls.visibility = if (selectedTabIndex == 2) View.VISIBLE else View.GONE
+        binding.tabContainerAnalogSensors.visibility = if (selectedTabIndex == 3) View.VISIBLE else View.GONE
+        binding.tabContainerMediaAlerts.visibility = if (selectedTabIndex == 4) View.VISIBLE else View.GONE
+        val showDev = selectedTabIndex == 5
+        binding.tabContainerDevTop.visibility = if (showDev) View.VISIBLE else View.GONE
+        binding.tabContainerDevBottom.visibility = if (showDev) View.VISIBLE else View.GONE
+
+        val tabs = listOf(
+            binding.tabDiagConnect,
+            binding.tabDiagNotifications,
+            binding.tabDiagCalls,
+            binding.tabDiagSensors,
+            binding.tabDiagMediaAlerts,
+            binding.tabDiagDevLogs
+        )
+        tabs.forEachIndexed { i, tv ->
+            val active = i == selectedTabIndex
+            tv.setBackgroundResource(if (active) R.drawable.bg_light_tab_selected else R.drawable.bg_light_tab_unselected)
+            tv.setTextColor(Color.parseColor(if (active) "#FFFFFF" else "#475569"))
+        }
+        binding.scrollDiagnosticsContent.scrollTo(0, 0)
+    }
+
+    private fun setupDedicatedNotificationsControls() {
+        phoneNotificationsAdapter = PhoneNotificationsAdapter()
+        binding.rvPhoneNotifications.apply {
+            layoutManager = LinearLayoutManager(context)
+            adapter = phoneNotificationsAdapter
+        }
+        binding.btnPhoneNotifEnableAccess.setOnClickListener {
+            runCatching {
+                context.startActivity(VisteonNotificationListenerService.createNotificationAccessSettingsIntent())
+            }.onFailure {
+                Toast.makeText(context, "Unable to open Notification Access settings", Toast.LENGTH_SHORT).show()
+            }
+        }
+        binding.btnPhoneNotifClear.setOnClickListener {
+            VisteonPhoneNotificationsManager.clearDisplayList()
+        }
+    }
+
+    private fun setupDedicatedCallsControls() {
+        phoneCallsAdapter = PhoneCallsAdapter()
+        binding.rvPhoneCalls.apply {
+            layoutManager = LinearLayoutManager(context)
+            adapter = phoneCallsAdapter
+        }
+        binding.btnGrantCallPermissions.setOnClickListener {
+            onRequestCallPermissions?.invoke() ?: Toast.makeText(
+                context,
+                "Open app permissions in Android Settings to grant Phone/Call Log/Contacts access",
+                Toast.LENGTH_SHORT
+            ).show()
+        }
+        binding.btnClearCallsList.setOnClickListener {
+            VisteonCallMonitorManager.clearRecentCallsDisplay()
+        }
+    }
+
+    private fun setupAnalogSensorsAndFuelControls() {
+        petrolPumpsAdapter = NearbyPetrolPumpsAdapter { station ->
+            val launched = VisteonPetrolPumpManager.launchGoogleMapsNavigation(context, station)
+            if (!launched) {
+                Toast.makeText(context, "Unable to launch Google Maps for ${station.name}", Toast.LENGTH_SHORT).show()
+            }
+        }
+        binding.rvNearbyPetrolPumps.apply {
+            layoutManager = LinearLayoutManager(context)
+            adapter = petrolPumpsAdapter
+        }
+
+        binding.seekFuelThreshold.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
+                if (!fromUser) return
+                val pct = (progress + 5).coerceIn(5, 50)
+                binding.tvFuelThresholdLabel.text = "Low-Fuel Alert Threshold: $pct%"
+                VisteonAnalogSensorManager.setLowFuelThreshold(pct)
+            }
+
+            override fun onStartTrackingTouch(seekBar: SeekBar?) {
+                isTrackingFuelThresholdSeek = true
+            }
+
+            override fun onStopTrackingTouch(seekBar: SeekBar?) {
+                isTrackingFuelThresholdSeek = false
+                seekBar?.let {
+                    val pct = (it.progress + 5).coerceIn(5, 50)
+                    VisteonAnalogSensorManager.setLowFuelThreshold(pct)
+                }
+            }
+        })
+
+        binding.btnGrantLocationForFuel.setOnClickListener {
+            onRequestLocationPermissions?.invoke() ?: Toast.makeText(
+                context,
+                "Grant Location permission in Android Settings",
+                Toast.LENGTH_SHORT
+            ).show()
+        }
+        binding.btnRefreshPetrolPumps.setOnClickListener {
+            VisteonPetrolPumpManager.triggerLookupNow(isAutomatic = false)
+        }
     }
 
     override fun onStart(owner: LifecycleOwner) {
@@ -362,6 +509,26 @@ class VisteonBleDiagnosticsController(
                     }
                 }
                 launch {
+                    VisteonPhoneNotificationsManager.state.collect { notifUi ->
+                        renderDedicatedPhoneNotifications(notifUi)
+                    }
+                }
+                launch {
+                    VisteonCallMonitorManager.state.collect { callUi ->
+                        renderDedicatedPhoneCalls(callUi)
+                    }
+                }
+                launch {
+                    VisteonAnalogSensorManager.state.collect { sensorUi ->
+                        renderAnalogSensors(sensorUi)
+                    }
+                }
+                launch {
+                    VisteonPetrolPumpManager.state.collect { pumpUi ->
+                        renderNearbyPetrolPumps(pumpUi)
+                    }
+                }
+                launch {
                     VisteonMediaManager.activeArtworkPreview.collect { bitmap ->
                         if (bitmap != null && !bitmap.isRecycled) {
                             binding.ivMediaArtwork.setImageBitmap(bitmap)
@@ -439,6 +606,154 @@ class VisteonBleDiagnosticsController(
 
         binding.tvCommandLogs.text = if (ui.commandLogs.isEmpty()) "(none)" else ui.commandLogs.asReversed().joinToString("\n")
         binding.tvDiagnosticLogs.text = if (ui.diagnosticLogs.isEmpty()) "(none)" else ui.diagnosticLogs.asReversed().joinToString("\n")
+    }
+
+    private fun renderDedicatedPhoneNotifications(state: PhoneNotificationsUiState) {
+        val granted = state.hasNotificationAccess
+        binding.tvPhoneNotifPermStatus.text = if (granted) {
+            "Notification Listener Access: GRANTED (${state.items.size} notifications)"
+        } else {
+            "Notification Listener Access: NOT GRANTED"
+        }
+        binding.tvPhoneNotifPermStatus.setTextColor(
+            Color.parseColor(if (granted) "#15803D" else "#DC2626")
+        )
+        phoneNotificationsAdapter.submitList(state.items)
+        binding.tvPhoneNotifEmpty.visibility = if (state.items.isEmpty()) View.VISIBLE else View.GONE
+    }
+
+    private fun renderDedicatedPhoneCalls(state: PhoneCallsUiState) {
+        val pPhone = if (state.hasPhoneStatePermission) "Phone ✓" else "Phone ✗"
+        val pLog = if (state.hasCallLogPermission) "Call Log ✓" else "Call Log ✗"
+        val pContacts = if (state.hasContactsPermission) "Contacts ✓" else "Contacts ✗"
+        binding.tvCallsPermissionStatus.text = "Permissions: $pPhone  |  $pLog  |  $pContacts"
+        binding.tvCallsPermissionStatus.setTextColor(
+            Color.parseColor(if (state.hasPhoneStatePermission) "#15803D" else "#B45309")
+        )
+
+        binding.tvActiveCallStateTitle.text = "Status: ${state.currentStatus.label}"
+        binding.tvActiveCallStateTitle.setTextColor(
+            Color.parseColor(
+                when (state.currentStatus) {
+                    PhoneCallStatus.MISSED -> "#DC2626"
+                    PhoneCallStatus.ONGOING -> "#15803D"
+                    PhoneCallStatus.INCOMING -> "#1565C0"
+                    else -> "#0F172A"
+                }
+            )
+        )
+        binding.tvActiveCallCallerDetails.text = when (state.currentStatus) {
+            PhoneCallStatus.INCOMING, PhoneCallStatus.ONGOING, PhoneCallStatus.MISSED -> {
+                val name = state.activeCallerName ?: "Unknown Caller"
+                val num = state.activePhoneNumber ?: "Number unavailable / permission required"
+                "$name ($num)"
+            }
+            else -> "Waiting for incoming, ongoing, or missed call events."
+        }
+
+        phoneCallsAdapter.submitList(state.recentCalls)
+        binding.tvCallsEmpty.visibility = if (state.recentCalls.isEmpty()) View.VISIBLE else View.GONE
+    }
+
+    private fun renderAnalogSensors(state: AnalogSensorsUiState) {
+        val batt = state.battery
+        binding.tvAnalogBatteryAlertBadge.text = batt.alertLevel.label
+        val battColor = when (batt.alertLevel) {
+            BatteryAlertLevel.CRITICAL, BatteryAlertLevel.OVERVOLTAGE -> Color.parseColor("#DC2626")
+            BatteryAlertLevel.LOW -> Color.parseColor("#B45309")
+            BatteryAlertLevel.NORMAL, BatteryAlertLevel.CHARGING -> Color.parseColor("#15803D")
+            BatteryAlertLevel.NO_DATA -> Color.parseColor("#64748B")
+        }
+        binding.tvAnalogBatteryAlertBadge.setTextColor(battColor)
+        binding.pbAnalogBattery.progressTintList = ColorStateList.valueOf(battColor)
+
+        if (batt.hasReading && batt.filteredVoltageV != null && batt.batteryPercent != null) {
+            binding.tvAnalogBatteryReading.text = String.format(
+                Locale.US,
+                "%.2f V  |  %d%%",
+                batt.filteredVoltageV,
+                batt.batteryPercent
+            )
+            binding.pbAnalogBattery.progress = batt.batteryPercent
+            binding.tvAnalogBatteryMeta.text = String.format(
+                Locale.US,
+                "Raw ADC: %s | ADC Pin: %s V | Samples: %d | Via: %s",
+                batt.rawAdc?.toString() ?: "--",
+                batt.adcVoltageV?.let { String.format(Locale.US, "%.3f", it) } ?: "--",
+                batt.sampleCount,
+                state.lastSourceTransport ?: "BLE"
+            )
+        } else {
+            binding.tvAnalogBatteryReading.text = "-- V  |  -- %"
+            binding.pbAnalogBattery.progress = 0
+            binding.tvAnalogBatteryMeta.text =
+                "No reading received yet. Waiting for real Raspberry Pi BLE analog_telemetry (ch1)."
+        }
+
+        val fuel = state.fuel
+        val fuelColor = when {
+            !fuel.hasReading -> Color.parseColor("#64748B")
+            fuel.isLowFuel -> Color.parseColor("#DC2626")
+            else -> Color.parseColor("#15803D")
+        }
+        binding.tvAnalogFuelAlertBadge.text = when {
+            !fuel.hasReading -> "Awaiting BLE ADC"
+            fuel.isLowFuel -> "LOW FUEL (< ${fuel.lowFuelThresholdPercent}%)"
+            else -> "Normal"
+        }
+        binding.tvAnalogFuelAlertBadge.setTextColor(fuelColor)
+        binding.pbAnalogFuel.progressTintList = ColorStateList.valueOf(fuelColor)
+
+        if (fuel.hasReading && fuel.fuelPercent != null) {
+            binding.tvAnalogFuelReading.text = "${fuel.fuelPercent}%"
+            binding.pbAnalogFuel.progress = fuel.fuelPercent
+            binding.tvAnalogFuelMeta.text = String.format(
+                Locale.US,
+                "Raw ADC: %s | Filtered Sender: %s V | Samples: %d",
+                fuel.rawAdc?.toString() ?: "--",
+                fuel.filteredVoltageV?.let { String.format(Locale.US, "%.3f", it) } ?: "--",
+                fuel.sampleCount
+            )
+        } else {
+            binding.tvAnalogFuelReading.text = "-- %"
+            binding.pbAnalogFuel.progress = 0
+            binding.tvAnalogFuelMeta.text =
+                "No reading received yet. Waiting for real Raspberry Pi BLE analog_telemetry (ch2)."
+        }
+
+        binding.tvFuelThresholdLabel.text = "Low-Fuel Alert Threshold: ${state.config.lowFuelThresholdPercent}%"
+        val expectedSeek = (state.config.lowFuelThresholdPercent - 5).coerceIn(0, 45)
+        if (!isTrackingFuelThresholdSeek && binding.seekFuelThreshold.progress != expectedSeek) {
+            binding.seekFuelThreshold.progress = expectedSeek
+        }
+        binding.tvAdcProfileInfo.text = String.format(
+            Locale.US,
+            "ADC: %s • Battery Divider %.2fx • Fuel %.2fV–%.2fV",
+            state.config.adcProfile.displayName,
+            state.config.batteryDividerRatio,
+            state.config.fuelEmptyVoltageV,
+            state.config.fuelFullVoltageV
+        )
+    }
+
+    private fun renderNearbyPetrolPumps(state: PetrolPumpUiState) {
+        val permInfo = if (state.hasLocationPermission) "Location ✓" else "Location ✗"
+        val gpsInfo = if (state.isGpsEnabled) "GPS On" else "GPS Off"
+        binding.tvPetrolPumpStatus.text = "${state.status.label} ($permInfo | $gpsInfo)" +
+            (state.statusDetail?.let { "\n$it" } ?: "")
+        binding.tvPetrolPumpStatus.setTextColor(
+            Color.parseColor(
+                when (state.status) {
+                    PetrolPumpDiscoveryStatus.FOUND -> "#15803D"
+                    PetrolPumpDiscoveryStatus.PERMISSION_REQUIRED,
+                    PetrolPumpDiscoveryStatus.GPS_DISABLED,
+                    PetrolPumpDiscoveryStatus.ERROR -> "#DC2626"
+                    PetrolPumpDiscoveryStatus.SEARCHING -> "#1565C0"
+                    else -> "#475569"
+                }
+            )
+        )
+        petrolPumpsAdapter.submitList(state.stations)
     }
 
     private fun renderMediaPanel(ui: VisteonCommUiState) {

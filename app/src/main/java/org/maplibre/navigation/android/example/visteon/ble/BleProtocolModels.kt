@@ -22,6 +22,9 @@ object BleMessageType {
     const val NOTIF_EVENT = "notif_event"
     const val NOTIF_STATE = "notif_state"
 
+    // Raspberry Pi -> Android 2-channel ADC telemetry (Channel 1: Battery, Channel 2: Fuel)
+    const val ANALOG_TELEMETRY = "analog_telemetry"
+
     // Backward-compatible alias + reserved call command types
     const val MEDIA_STATE_RESERVED = MEDIA_STATE
     const val CALL_STATE_RESERVED = NOTIF_STATE
@@ -309,6 +312,26 @@ data class BleDeviceInfoEnvelope(
     @SerialName("id") val messageId: Int = 1,
     @SerialName("t") val type: String = BleMessageType.DEVICE_INFO,
     @SerialName("p") val payload: BleDeviceInfoPayload
+)
+
+@Serializable
+data class BleAnalogTelemetryPayload(
+    @SerialName("adc_max") val adcMaxCount: Int? = null,
+    @SerialName("vref") val vRefVolts: Double? = null,
+    @SerialName("ch1_raw") val ch1RawAdc: Int? = null,
+    @SerialName("ch1_v") val ch1AdcVolts: Double? = null,
+    @SerialName("batt_v") val batteryVolts: Double? = null,
+    @SerialName("ch2_raw") val ch2RawAdc: Int? = null,
+    @SerialName("ch2_v") val ch2AdcVolts: Double? = null,
+    @SerialName("ts_ms") val timestampMs: Long = System.currentTimeMillis()
+)
+
+@Serializable
+data class BleAnalogTelemetryEnvelope(
+    @SerialName("v") val version: Int = VisteonBleConstants.PROTOCOL_VERSION,
+    @SerialName("id") val messageId: Int,
+    @SerialName("t") val type: String = BleMessageType.ANALOG_TELEMETRY,
+    @SerialName("p") val payload: BleAnalogTelemetryPayload
 )
 
 @Serializable

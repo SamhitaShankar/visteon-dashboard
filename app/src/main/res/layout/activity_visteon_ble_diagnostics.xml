@@ -3,24 +3,31 @@
     xmlns:app="http://schemas.android.com/apk/res-auto"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="#F5F5F7"
+    android:background="@color/visteon_bg"
     android:fitsSystemWindows="true"
     android:orientation="vertical">
 
-    <!-- Sticky Header Bar (keeps title and dialog X button accessible while scrolling) -->
+    <!-- Sticky Light Header Bar -->
     <LinearLayout
         android:id="@+id/layoutStickyHeader"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:background="#FFFFFF"
-        android:elevation="4dp"
+        android:background="@color/visteon_surface"
+        android:elevation="2dp"
         android:gravity="center_vertical"
-        android:minHeight="52dp"
+        android:minHeight="56dp"
         android:orientation="horizontal"
         android:paddingStart="16dp"
-        android:paddingTop="4dp"
-        android:paddingEnd="6dp"
-        android:paddingBottom="4dp">
+        android:paddingTop="6dp"
+        android:paddingEnd="8dp"
+        android:paddingBottom="6dp">
+
+        <ImageView
+            android:layout_width="22dp"
+            android:layout_height="22dp"
+            android:layout_marginEnd="10dp"
+            android:contentDescription="Bluetooth"
+            android:src="@drawable/ic_visteon_bluetooth" />
 
         <TextView
             android:id="@+id/tvHeaderTitle"
@@ -28,10 +35,10 @@
             android:layout_height="wrap_content"
             android:layout_weight="1"
             android:ellipsize="end"
-            android:maxLines="2"
-            android:text="Visteon Dashboard Bluetooth"
-            android:textColor="#212121"
-            android:textSize="16sp"
+            android:maxLines="1"
+            android:text="Bluetooth &amp; Cluster Hub"
+            android:textColor="@color/visteon_text_primary"
+            android:textSize="17sp"
             android:textStyle="bold" />
 
         <ImageButton
@@ -45,34 +52,150 @@
             android:padding="12dp"
             android:scaleType="centerInside"
             android:src="@drawable/ic_close_24dp"
-            android:tint="#212121"
+            app:tint="@color/visteon_text_primary"
             android:visibility="gone" />
     </LinearLayout>
+
+    <!-- 5-Tab Segmented Light Bar (Connect | Notifications | Calls | Sensors | Dev) -->
+    <HorizontalScrollView
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:background="@color/visteon_surface"
+        android:scrollbars="none">
+
+        <LinearLayout
+            android:id="@+id/layoutDiagTabs"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal"
+            android:paddingHorizontal="14dp"
+            android:paddingTop="4dp"
+            android:paddingBottom="10dp">
+
+            <TextView
+                android:id="@+id/tabDiagConnect"
+                android:layout_width="wrap_content"
+                android:layout_height="40dp"
+                android:layout_marginEnd="8dp"
+                android:background="@drawable/bg_light_tab_selected"
+                android:clickable="true"
+                android:focusable="true"
+                android:gravity="center"
+                android:paddingHorizontal="14dp"
+                android:text="Connect"
+                android:textColor="#FFFFFF"
+                android:textSize="13sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/tabDiagNotifications"
+                android:layout_width="wrap_content"
+                android:layout_height="40dp"
+                android:layout_marginEnd="8dp"
+                android:background="@drawable/bg_light_tab_unselected"
+                android:clickable="true"
+                android:focusable="true"
+                android:gravity="center"
+                android:paddingHorizontal="14dp"
+                android:text="Notifications"
+                android:textColor="@color/visteon_text_secondary"
+                android:textSize="13sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/tabDiagCalls"
+                android:layout_width="wrap_content"
+                android:layout_height="40dp"
+                android:layout_marginEnd="8dp"
+                android:background="@drawable/bg_light_tab_unselected"
+                android:clickable="true"
+                android:focusable="true"
+                android:gravity="center"
+                android:paddingHorizontal="14dp"
+                android:text="Calls"
+                android:textColor="@color/visteon_text_secondary"
+                android:textSize="13sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/tabDiagSensors"
+                android:layout_width="wrap_content"
+                android:layout_height="40dp"
+                android:layout_marginEnd="8dp"
+                android:background="@drawable/bg_light_tab_unselected"
+                android:clickable="true"
+                android:focusable="true"
+                android:gravity="center"
+                android:paddingHorizontal="14dp"
+                android:text="Battery &amp; Fuel"
+                android:textColor="@color/visteon_text_secondary"
+                android:textSize="13sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/tabDiagMediaAlerts"
+                android:layout_width="wrap_content"
+                android:layout_height="40dp"
+                android:layout_marginEnd="8dp"
+                android:background="@drawable/bg_light_tab_unselected"
+                android:clickable="true"
+                android:focusable="true"
+                android:gravity="center"
+                android:paddingHorizontal="14dp"
+                android:text="Media &amp; Sync"
+                android:textColor="@color/visteon_text_secondary"
+                android:textSize="13sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/tabDiagDevLogs"
+                android:layout_width="wrap_content"
+                android:layout_height="40dp"
+                android:background="@drawable/bg_light_tab_unselected"
+                android:clickable="true"
+                android:focusable="true"
+                android:gravity="center"
+                android:paddingHorizontal="14dp"
+                android:text="Dev Logs"
+                android:textColor="@color/visteon_text_secondary"
+                android:textSize="13sp"
+                android:textStyle="bold" />
+        </LinearLayout>
+    </HorizontalScrollView>
 
     <View
         android:layout_width="match_parent"
         android:layout_height="1dp"
-        android:background="#E0E0E0" />
+        android:background="@color/visteon_border" />
 
     <ScrollView
+        android:id="@+id/scrollDiagnosticsContent"
         android:layout_width="match_parent"
         android:layout_height="0dp"
-        android:layout_weight="1">
+        android:layout_weight="1"
+        android:clipToPadding="false">
 
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:orientation="vertical"
-            android:padding="12dp">
+            android:padding="14dp">
+
+            <!-- TAB 0: CONNECT -->
+            <LinearLayout
+                android:id="@+id/tabContainerConnect"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical">
 
             <!-- Environment, Transport Selector & Connection State Card -->
             <androidx.cardview.widget.CardView
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginBottom="10dp"
-                app:cardBackgroundColor="#FFFFFF"
-                app:cardCornerRadius="8dp"
-                app:cardElevation="3dp">
+                android:layout_marginBottom="12dp"
+                app:cardBackgroundColor="@color/visteon_surface"
+                app:cardCornerRadius="16dp"
+                app:cardElevation="2dp">
 
                 <LinearLayout
                     android:layout_width="match_parent"
@@ -199,9 +322,10 @@
             android:id="@+id/cardClassicDevices"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginBottom="10dp"
-            app:cardCornerRadius="8dp"
-            app:cardElevation="3dp">
+            android:layout_marginBottom="12dp"
+            app:cardBackgroundColor="@color/visteon_surface"
+            app:cardCornerRadius="16dp"
+            app:cardElevation="2dp">
 
             <LinearLayout
                 android:layout_width="match_parent"
@@ -265,10 +389,11 @@
             android:id="@+id/cardBleDevices"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginBottom="10dp"
+            android:layout_marginBottom="12dp"
             android:visibility="gone"
-            app:cardCornerRadius="8dp"
-            app:cardElevation="3dp">
+            app:cardBackgroundColor="@color/visteon_surface"
+            app:cardCornerRadius="16dp"
+            app:cardElevation="2dp">
 
             <LinearLayout
                 android:layout_width="match_parent"
@@ -303,16 +428,497 @@
             </LinearLayout>
         </androidx.cardview.widget.CardView>
 
+            </LinearLayout> <!-- END TAB 0: CONNECT -->
+
+            <!-- TAB 1: DEDICATED SEPARATE PHONE NOTIFICATIONS SECTION -->
+            <LinearLayout
+                android:id="@+id/tabContainerPhoneNotifications"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical"
+                android:visibility="gone">
+
+                <androidx.cardview.widget.CardView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginBottom="12dp"
+                    app:cardBackgroundColor="@color/visteon_surface"
+                    app:cardCornerRadius="16dp"
+                    app:cardElevation="2dp">
+
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:orientation="vertical"
+                        android:padding="14dp">
+
+                        <TextView
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:text="Mobile Phone Notifications"
+                            android:textColor="@color/visteon_text_primary"
+                            android:textSize="16sp"
+                            android:textStyle="bold" />
+
+                        <TextView
+                            android:id="@+id/tvPhoneNotifPermStatus"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="4dp"
+                            android:text="Notification Listener Access: CHECKING"
+                            android:textColor="@color/visteon_text_secondary"
+                            android:textSize="12sp"
+                            android:textStyle="bold" />
+
+                        <LinearLayout
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="10dp"
+                            android:orientation="horizontal">
+
+                            <Button
+                                android:id="@+id/btnPhoneNotifEnableAccess"
+                                android:layout_width="0dp"
+                                android:layout_height="wrap_content"
+                                android:layout_marginEnd="8dp"
+                                android:layout_weight="1"
+                                android:backgroundTint="@color/visteon_primary"
+                                android:minHeight="48dp"
+                                android:text="Notification Access"
+                                android:textAllCaps="false"
+                                android:textColor="#FFFFFF"
+                                android:textSize="12sp"
+                                app:cornerRadius="10dp" />
+
+                            <Button
+                                android:id="@+id/btnPhoneNotifClear"
+                                style="@style/Widget.MaterialComponents.Button.OutlinedButton"
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:minHeight="48dp"
+                                android:text="Clear"
+                                android:textAllCaps="false"
+                                android:textSize="12sp"
+                                app:cornerRadius="10dp" />
+                        </LinearLayout>
+
+                        <TextView
+                            android:id="@+id/tvPhoneNotifEmpty"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="12dp"
+                            android:text="No phone notifications received yet. Grant Notification Access to receive app notifications here (calls are displayed separately in the Calls tab)."
+                            android:textColor="@color/visteon_text_secondary"
+                            android:textSize="12sp" />
+
+                        <androidx.recyclerview.widget.RecyclerView
+                            android:id="@+id/rvPhoneNotifications"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="10dp"
+                            android:nestedScrollingEnabled="false" />
+                    </LinearLayout>
+                </androidx.cardview.widget.CardView>
+            </LinearLayout> <!-- END TAB 1: PHONE NOTIFICATIONS -->
+
+            <!-- TAB 2: DEDICATED SEPARATE PHONE CALLS SECTION -->
+            <LinearLayout
+                android:id="@+id/tabContainerPhoneCalls"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical"
+                android:visibility="gone">
+
+                <androidx.cardview.widget.CardView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginBottom="12dp"
+                    app:cardBackgroundColor="@color/visteon_surface"
+                    app:cardCornerRadius="16dp"
+                    app:cardElevation="2dp">
+
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:orientation="vertical"
+                        android:padding="14dp">
+
+                        <TextView
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:text="Phone Calls"
+                            android:textColor="@color/visteon_text_primary"
+                            android:textSize="16sp"
+                            android:textStyle="bold" />
+
+                        <TextView
+                            android:id="@+id/tvCallsPermissionStatus"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="4dp"
+                            android:text="Permissions: Phone State / Call Log / Contacts"
+                            android:textColor="@color/visteon_text_secondary"
+                            android:textSize="12sp" />
+
+                        <LinearLayout
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="10dp"
+                            android:orientation="horizontal">
+
+                            <Button
+                                android:id="@+id/btnGrantCallPermissions"
+                                android:layout_width="0dp"
+                                android:layout_height="wrap_content"
+                                android:layout_marginEnd="8dp"
+                                android:layout_weight="1"
+                                android:backgroundTint="@color/visteon_primary"
+                                android:minHeight="48dp"
+                                android:text="Grant Call Permissions"
+                                android:textAllCaps="false"
+                                android:textColor="#FFFFFF"
+                                android:textSize="12sp"
+                                app:cornerRadius="10dp" />
+
+                            <Button
+                                android:id="@+id/btnClearCallsList"
+                                style="@style/Widget.MaterialComponents.Button.OutlinedButton"
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:minHeight="48dp"
+                                android:text="Clear"
+                                android:textAllCaps="false"
+                                android:textSize="12sp"
+                                app:cornerRadius="10dp" />
+                        </LinearLayout>
+
+                        <!-- Active Call State Banner -->
+                        <LinearLayout
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="12dp"
+                            android:background="@drawable/bg_light_card_tinted"
+                            android:orientation="vertical"
+                            android:padding="12dp">
+
+                            <TextView
+                                android:id="@+id/tvActiveCallStateTitle"
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:text="Status: No Active Call"
+                                android:textColor="@color/visteon_primary"
+                                android:textSize="14sp"
+                                android:textStyle="bold" />
+
+                            <TextView
+                                android:id="@+id/tvActiveCallCallerDetails"
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:layout_marginTop="4dp"
+                                android:text="Waiting for incoming, ongoing, or missed call events."
+                                android:textColor="@color/visteon_text_secondary"
+                                android:textSize="12sp" />
+                        </LinearLayout>
+
+                        <TextView
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="14dp"
+                            android:text="Recent Calls"
+                            android:textColor="@color/visteon_text_primary"
+                            android:textSize="14sp"
+                            android:textStyle="bold" />
+
+                        <TextView
+                            android:id="@+id/tvCallsEmpty"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="6dp"
+                            android:text="No call activity recorded yet."
+                            android:textColor="@color/visteon_text_secondary"
+                            android:textSize="12sp" />
+
+                        <androidx.recyclerview.widget.RecyclerView
+                            android:id="@+id/rvPhoneCalls"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="8dp"
+                            android:nestedScrollingEnabled="false" />
+                    </LinearLayout>
+                </androidx.cardview.widget.CardView>
+            </LinearLayout> <!-- END TAB 2: PHONE CALLS -->
+
+            <!-- TAB 3: ANALOG SENSORS (BATTERY & FUEL) + AUTOMATIC NEARBY PETROL PUMPS -->
+            <LinearLayout
+                android:id="@+id/tabContainerAnalogSensors"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical"
+                android:visibility="gone">
+
+                <!-- Analog Input 1: Car Battery Card -->
+                <androidx.cardview.widget.CardView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginBottom="12dp"
+                    app:cardBackgroundColor="@color/visteon_surface"
+                    app:cardCornerRadius="16dp"
+                    app:cardElevation="2dp">
+
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:orientation="vertical"
+                        android:padding="14dp">
+
+                        <LinearLayout
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:gravity="center_vertical"
+                            android:orientation="horizontal">
+
+                            <TextView
+                                android:layout_width="0dp"
+                                android:layout_height="wrap_content"
+                                android:layout_weight="1"
+                                android:text="Analog Input 1 — Car Battery"
+                                android:textColor="@color/visteon_text_primary"
+                                android:textSize="15sp"
+                                android:textStyle="bold" />
+
+                            <TextView
+                                android:id="@+id/tvAnalogBatteryAlertBadge"
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:text="Awaiting BLE ADC"
+                                android:textColor="@color/visteon_text_muted"
+                                android:textSize="11sp"
+                                android:textStyle="bold" />
+                        </LinearLayout>
+
+                        <TextView
+                            android:id="@+id/tvAnalogBatteryReading"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="8dp"
+                            android:text="-- V  |  -- %"
+                            android:textColor="@color/visteon_text_primary"
+                            android:textSize="22sp"
+                            android:textStyle="bold" />
+
+                        <ProgressBar
+                            android:id="@+id/pbAnalogBattery"
+                            style="?android:attr/progressBarStyleHorizontal"
+                            android:layout_width="match_parent"
+                            android:layout_height="8dp"
+                            android:layout_marginTop="8dp"
+                            android:max="100"
+                            android:progress="0" />
+
+                        <TextView
+                            android:id="@+id/tvAnalogBatteryMeta"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="6dp"
+                            android:fontFamily="monospace"
+                            android:text="Waiting for real BLE analog_telemetry (ch1) from Raspberry Pi external ADC."
+                            android:textColor="@color/visteon_text_secondary"
+                            android:textSize="11sp" />
+                    </LinearLayout>
+                </androidx.cardview.widget.CardView>
+
+                <!-- Analog Input 2: Car Fuel Card -->
+                <androidx.cardview.widget.CardView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginBottom="12dp"
+                    app:cardBackgroundColor="@color/visteon_surface"
+                    app:cardCornerRadius="16dp"
+                    app:cardElevation="2dp">
+
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:orientation="vertical"
+                        android:padding="14dp">
+
+                        <LinearLayout
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:gravity="center_vertical"
+                            android:orientation="horizontal">
+
+                            <TextView
+                                android:layout_width="0dp"
+                                android:layout_height="wrap_content"
+                                android:layout_weight="1"
+                                android:text="Analog Input 2 — Car Fuel"
+                                android:textColor="@color/visteon_text_primary"
+                                android:textSize="15sp"
+                                android:textStyle="bold" />
+
+                            <TextView
+                                android:id="@+id/tvAnalogFuelAlertBadge"
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:text="Awaiting BLE ADC"
+                                android:textColor="@color/visteon_text_muted"
+                                android:textSize="11sp"
+                                android:textStyle="bold" />
+                        </LinearLayout>
+
+                        <TextView
+                            android:id="@+id/tvAnalogFuelReading"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="8dp"
+                            android:text="-- %"
+                            android:textColor="@color/visteon_text_primary"
+                            android:textSize="22sp"
+                            android:textStyle="bold" />
+
+                        <ProgressBar
+                            android:id="@+id/pbAnalogFuel"
+                            style="?android:attr/progressBarStyleHorizontal"
+                            android:layout_width="match_parent"
+                            android:layout_height="8dp"
+                            android:layout_marginTop="8dp"
+                            android:max="100"
+                            android:progress="0" />
+
+                        <TextView
+                            android:id="@+id/tvAnalogFuelMeta"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="6dp"
+                            android:fontFamily="monospace"
+                            android:text="Waiting for real BLE analog_telemetry (ch2) from Raspberry Pi external ADC."
+                            android:textColor="@color/visteon_text_secondary"
+                            android:textSize="11sp" />
+
+                        <!-- Configurable Low-Fuel Threshold -->
+                        <TextView
+                            android:id="@+id/tvFuelThresholdLabel"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="10dp"
+                            android:text="Low-Fuel Alert Threshold: 20%"
+                            android:textColor="@color/visteon_text_primary"
+                            android:textSize="12sp"
+                            android:textStyle="bold" />
+
+                        <SeekBar
+                            android:id="@+id/seekFuelThreshold"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="2dp"
+                            android:max="45"
+                            android:progress="15" />
+
+                        <TextView
+                            android:id="@+id/tvAdcProfileInfo"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="4dp"
+                            android:text="ADC Profile: ADS1115 (16-bit I2C, ±4.096V) • Divider 5.55x • Fuel 0.40V–2.80V"
+                            android:textColor="@color/visteon_text_muted"
+                            android:textSize="11sp" />
+                    </LinearLayout>
+                </androidx.cardview.widget.CardView>
+
+                <!-- Automatic Nearby Petrol Pump Recommendations Card -->
+                <androidx.cardview.widget.CardView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginBottom="12dp"
+                    app:cardBackgroundColor="@color/visteon_surface"
+                    app:cardCornerRadius="16dp"
+                    app:cardElevation="2dp">
+
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:orientation="vertical"
+                        android:padding="14dp">
+
+                        <TextView
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:text="Automatic Nearby Petrol Pumps"
+                            android:textColor="@color/visteon_text_primary"
+                            android:textSize="15sp"
+                            android:textStyle="bold" />
+
+                        <TextView
+                            android:id="@+id/tvPetrolPumpStatus"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="4dp"
+                            android:text="Inactive — activates automatically when BLE fuel drops below threshold."
+                            android:textColor="@color/visteon_text_secondary"
+                            android:textSize="12sp" />
+
+                        <LinearLayout
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="10dp"
+                            android:orientation="horizontal">
+
+                            <Button
+                                android:id="@+id/btnGrantLocationForFuel"
+                                style="@style/Widget.MaterialComponents.Button.OutlinedButton"
+                                android:layout_width="0dp"
+                                android:layout_height="wrap_content"
+                                android:layout_marginEnd="8dp"
+                                android:layout_weight="1"
+                                android:minHeight="48dp"
+                                android:text="Location Permission"
+                                android:textAllCaps="false"
+                                android:textSize="12sp"
+                                app:cornerRadius="10dp" />
+
+                            <Button
+                                android:id="@+id/btnRefreshPetrolPumps"
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:backgroundTint="@color/visteon_primary"
+                                android:minHeight="48dp"
+                                android:paddingHorizontal="14dp"
+                                android:text="Search Now"
+                                android:textAllCaps="false"
+                                android:textColor="#FFFFFF"
+                                android:textSize="12sp"
+                                app:cornerRadius="10dp" />
+                        </LinearLayout>
+
+                        <androidx.recyclerview.widget.RecyclerView
+                            android:id="@+id/rvNearbyPetrolPumps"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="10dp"
+                            android:nestedScrollingEnabled="false" />
+                    </LinearLayout>
+                </androidx.cardview.widget.CardView>
+            </LinearLayout> <!-- END TAB 3: ANALOG SENSORS & PETROL PUMPS -->
+
+            <!-- TAB 2 TOP: DEBUG LOOPBACK & PROTOCOL VERIFICATION -->
+            <LinearLayout
+                android:id="@+id/tabContainerDevTop"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical"
+                android:visibility="gone">
+
         <!-- Debug-Only Local Loopback & Protocol Verification Card -->
         <androidx.cardview.widget.CardView
             android:id="@+id/cardLoopbackTest"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginBottom="10dp"
+            android:layout_marginBottom="12dp"
             android:visibility="gone"
-            app:cardBackgroundColor="#FFF8E1"
-            app:cardCornerRadius="8dp"
-            app:cardElevation="3dp">
+            app:cardBackgroundColor="@color/visteon_surface"
+            app:cardCornerRadius="16dp"
+            app:cardElevation="2dp">
 
             <LinearLayout
                 android:layout_width="match_parent"
@@ -507,19 +1113,30 @@
                     android:layout_marginTop="6dp"
                     android:fontFamily="monospace"
                     android:text="Loopback idle."
-                    android:textColor="#4E342E"
+                    android:textColor="@color/visteon_text_secondary"
                     android:textSize="11sp" />
             </LinearLayout>
         </androidx.cardview.widget.CardView>
+
+            </LinearLayout> <!-- END TAB 2 TOP -->
+
+            <!-- TAB 1: MEDIA & ALERTS -->
+            <LinearLayout
+                android:id="@+id/tabContainerMediaAlerts"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical"
+                android:visibility="gone">
 
         <!-- Music & Artwork Diagnostics Card -->
         <androidx.cardview.widget.CardView
             android:id="@+id/cardMediaDiagnostics"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginBottom="10dp"
-            app:cardCornerRadius="8dp"
-            app:cardElevation="3dp">
+            android:layout_marginBottom="12dp"
+            app:cardBackgroundColor="@color/visteon_surface"
+            app:cardCornerRadius="16dp"
+            app:cardElevation="2dp">
 
             <LinearLayout
                 android:layout_width="match_parent"
@@ -757,10 +1374,11 @@
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="6dp"
-                    android:background="#F3F5F7"
+                    android:background="@drawable/bg_light_code_box"
                     android:fontFamily="monospace"
-                    android:padding="6dp"
+                    android:padding="8dp"
                     android:text="No media_state sent yet."
+                    android:textColor="@color/visteon_text_secondary"
                     android:textSize="10sp" />
             </LinearLayout>
         </androidx.cardview.widget.CardView>
@@ -770,9 +1388,10 @@
             android:id="@+id/cardNotificationsDiagnostics"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginBottom="10dp"
-            app:cardCornerRadius="8dp"
-            app:cardElevation="3dp">
+            android:layout_marginBottom="12dp"
+            app:cardBackgroundColor="@color/visteon_surface"
+            app:cardCornerRadius="16dp"
+            app:cardElevation="2dp">
 
             <LinearLayout
                 android:layout_width="match_parent"
@@ -1161,22 +1780,34 @@
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
                         android:layout_marginTop="4dp"
-                        android:background="#F3F5F7"
+                        android:background="@drawable/bg_light_code_box"
                         android:fontFamily="monospace"
-                        android:padding="6dp"
+                        android:padding="8dp"
                         android:text="No notification payload sent yet."
+                        android:textColor="@color/visteon_text_secondary"
                         android:textSize="10sp" />
                 </LinearLayout>
             </LinearLayout>
         </androidx.cardview.widget.CardView>
 
+            </LinearLayout> <!-- END TAB 1: MEDIA & ALERTS -->
+
+            <!-- TAB 2 BOTTOM: COUNTERS, PAYLOAD & LOGS -->
+            <LinearLayout
+                android:id="@+id/tabContainerDevBottom"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical"
+                android:visibility="gone">
+
         <!-- Counters Card -->
         <androidx.cardview.widget.CardView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginBottom="10dp"
-            app:cardCornerRadius="8dp"
-            app:cardElevation="3dp">
+            android:layout_marginBottom="12dp"
+            app:cardBackgroundColor="@color/visteon_surface"
+            app:cardCornerRadius="16dp"
+            app:cardElevation="2dp">
 
             <LinearLayout
                 android:layout_width="match_parent"
@@ -1208,22 +1839,23 @@
         <androidx.cardview.widget.CardView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginBottom="10dp"
-            app:cardCornerRadius="8dp"
-            app:cardElevation="3dp">
+            android:layout_marginBottom="12dp"
+            app:cardBackgroundColor="@color/visteon_surface"
+            app:cardCornerRadius="16dp"
+            app:cardElevation="2dp">
 
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:orientation="vertical"
-                android:padding="12dp">
+                android:padding="14dp">
 
                 <TextView
                     android:id="@+id/tvTelemetryHeader"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:text="Latest Outgoing Navigation Payload"
-                    android:textColor="#212121"
+                    android:textColor="@color/visteon_text_primary"
                     android:textSize="14sp"
                     android:textStyle="bold" />
 
@@ -1231,12 +1863,12 @@
                     android:id="@+id/tvLatestTelemetryJson"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginTop="4dp"
-                    android:background="#ECEFF1"
+                    android:layout_marginTop="6dp"
+                    android:background="@drawable/bg_light_code_box"
                     android:fontFamily="monospace"
                     android:padding="8dp"
                     android:text="(none yet)"
-                    android:textColor="#263238"
+                    android:textColor="@color/visteon_text_primary"
                     android:textSize="10sp" />
             </LinearLayout>
         </androidx.cardview.widget.CardView>
@@ -1245,21 +1877,22 @@
         <androidx.cardview.widget.CardView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginBottom="10dp"
-            app:cardCornerRadius="8dp"
-            app:cardElevation="3dp">
+            android:layout_marginBottom="12dp"
+            app:cardBackgroundColor="@color/visteon_surface"
+            app:cardCornerRadius="16dp"
+            app:cardElevation="2dp">
 
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:orientation="vertical"
-                android:padding="12dp">
+                android:padding="14dp">
 
                 <TextView
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:text="Command &amp; Acknowledgement Log"
-                    android:textColor="#212121"
+                    android:textColor="@color/visteon_text_primary"
                     android:textSize="14sp"
                     android:textStyle="bold" />
 
@@ -1267,10 +1900,12 @@
                     android:id="@+id/tvCommandLogs"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginTop="4dp"
+                    android:layout_marginTop="6dp"
+                    android:background="@drawable/bg_light_code_box"
                     android:fontFamily="monospace"
+                    android:padding="8dp"
                     android:text="(none)"
-                    android:textColor="#37474F"
+                    android:textColor="@color/visteon_text_secondary"
                     android:textSize="10sp" />
             </LinearLayout>
         </androidx.cardview.widget.CardView>
@@ -1279,20 +1914,21 @@
         <androidx.cardview.widget.CardView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            app:cardCornerRadius="8dp"
-            app:cardElevation="3dp">
+            app:cardBackgroundColor="@color/visteon_surface"
+            app:cardCornerRadius="16dp"
+            app:cardElevation="2dp">
 
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:orientation="vertical"
-                android:padding="12dp">
+                android:padding="14dp">
 
                 <TextView
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:text="Bounded Diagnostic Event Log"
-                    android:textColor="#212121"
+                    android:textColor="@color/visteon_text_primary"
                     android:textSize="14sp"
                     android:textStyle="bold" />
 
@@ -1300,13 +1936,17 @@
                     android:id="@+id/tvDiagnosticLogs"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginTop="4dp"
+                    android:layout_marginTop="6dp"
+                    android:background="@drawable/bg_light_code_box"
                     android:fontFamily="monospace"
+                    android:padding="8dp"
                     android:text="(none)"
-                    android:textColor="#455A64"
+                    android:textColor="@color/visteon_text_secondary"
                     android:textSize="10sp" />
             </LinearLayout>
         </androidx.cardview.widget.CardView>
+
+            </LinearLayout> <!-- END TAB 2 BOTTOM -->
 
         </LinearLayout>
     </ScrollView>

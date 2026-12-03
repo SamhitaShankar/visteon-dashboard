@@ -65,6 +65,10 @@ import org.maplibre.navigation.android.example.visteon.notifications.VisteonNoti
 import org.maplibre.navigation.android.example.visteon.notifications.VisteonNotificationManager
 import org.maplibre.navigation.android.example.visteon.notifications.VisteonNotificationPreferences
 import org.maplibre.navigation.android.example.visteon.notifications.VisteonNotificationState
+import org.maplibre.navigation.android.example.visteon.calls.VisteonCallMonitorManager
+import org.maplibre.navigation.android.example.visteon.fuel.VisteonPetrolPumpManager
+import org.maplibre.navigation.android.example.visteon.phone.VisteonPhoneNotificationsManager
+import org.maplibre.navigation.android.example.visteon.sensors.VisteonAnalogSensorManager
 import timber.log.Timber
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -218,6 +222,10 @@ object VisteonCommCoordinator : VisteonTransportCallbacks {
 
         VisteonMediaManager.init(app)
         VisteonNotificationManager.init(app)
+        VisteonPhoneNotificationsManager.init(app)
+        VisteonCallMonitorManager.init(app)
+        VisteonAnalogSensorManager.init(app)
+        VisteonPetrolPumpManager.init(app)
         BluetoothClassicManager.init(app, this)
         VisteonBleManager.initWithCoordinator(app, this)
         refreshEnvironmentStatus()
@@ -273,6 +281,9 @@ object VisteonCommCoordinator : VisteonTransportCallbacks {
         VisteonBleManager.refreshEnvironmentStatus()
         VisteonMediaManager.refreshActiveSessions()
         VisteonNotificationManager.onAccessOrEnvironmentChanged()
+        VisteonPhoneNotificationsManager.refreshPermissionStatus()
+        VisteonCallMonitorManager.refreshPermissionsAndRegister()
+        VisteonPetrolPumpManager.refreshLocationReadiness()
 
         _uiState.value = _uiState.value.copy(
             isBluetoothAdapterAvailable = adapter != null,
@@ -699,6 +710,7 @@ object VisteonCommCoordinator : VisteonTransportCallbacks {
         if (transport == _uiState.value.selectedTransport) {
             cancelActiveArtworkTransfer(sendCancelFrame = false)
             commandDispatcher.resetSession()
+            VisteonAnalogSensorManager.onTransportDisconnected()
             lastSentSignature = null
             lastSentTransitionKey = null
             lastSentMediaSignature = null
@@ -717,6 +729,38 @@ object VisteonCommCoordinator : VisteonTransportCallbacks {
         if (transport != _uiState.value.selectedTransport) {
             return BleCommandResultPayload(0, "UNKNOWN", false, BleStatusCode.UNAUTHORIZED, "Inactive transport")
         }
+
+        // Preserve existing BLE/RFCOMM channel while accepting inbound Raspberry Pi 2-channel ADC telemetry
+        val maxBytes = if (transport == VisteonTransportType.BLE_GATT) {
+            VisteonBleConstants.MAX_MESSAGE_BYTES
+        } else {
+            VisteonClassicConstants.MAX_FRAME_PAYLOAD_BYTES
+        }
+        val header = BleProtocolCodec.decodeHeader(rawJsonPayload, maxBytes).getOrNull()
+        if (header?.type == BleMessageType.ANALOG_TELEMETRY) {
+            if (!isAuthorizedSource) {
+                return BleCommandResultPayload(header.messageId, BleMessageType.ANALOG_TELEMETRY, false, BleStatusCode.UNAUTHORIZED, "Unauthorized analog telemetry rejected")
+            }
+            val decoded = BleProtocolCodec.decodeAnalogTelemetryEnvelope(rawJsonPayload, maxBytes)
+            val env = decoded.getOrElse { err ->
+                return BleCommandResultPayload(header.messageId, BleMessageType.ANALOG_TELEMETRY, false, BleStatusCode.MALFORMED_REQUEST, err.message ?: "Malformed analog telemetry")
+            }
+            val p = env.payload
+            VisteonAnalogSensorManager.onAnalogTelemetryReceived(
+                ch1RawAdc = p.ch1RawAdc,
+                ch1AdcVolts = p.ch1AdcVolts,
+                batteryVoltsOverride = p.batteryVolts,
+                ch2RawAdc = p.ch2RawAdc,
+                ch2AdcVolts = p.ch2AdcVolts,
+                adcMaxOverride = p.adcMaxCount,
+                vRefOverride = p.vRefVolts,
+                sourceTransport = transport.name,
+                nowMs = System.currentTimeMillis()
+            )
+            appendDiagnosticLog("ANALOG", "RX ADC ch1=${p.ch1RawAdc ?: p.ch1AdcVolts ?: p.batteryVolts} ch2=${p.ch2RawAdc ?: p.ch2AdcVolts}")
+            return BleCommandResultPayload(env.messageId, BleMessageType.ANALOG_TELEMETRY, true, BleStatusCode.OK, "Analog telemetry updated")
+        }
+
         val result = commandDispatcher.dispatch(rawJsonPayload, isAuthorizedSource)
         onCommandLog(transport.name, "IN ${result.command}#${result.requestId} -> ${result.code}: ${result.message}")
 

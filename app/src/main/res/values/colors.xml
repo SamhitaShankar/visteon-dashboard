@@ -1,8 +1,37 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="colorPrimary">#8D64F9</color>
-    <color name="colorPrimaryDark">#7845F3</color>
-    <color name="colorAccent">#F56FA3</color>
-    <color name="red">#FF0000</color>
+    <!-- Legacy aliases mapped to Automotive Blue Light Theme -->
+    <color name="colorPrimary">#1565C0</color>
+    <color name="colorPrimaryDark">#0D47A1</color>
+    <color name="colorAccent">#1D4ED8</color>
+    <color name="red">#DC2626</color>
     <color name="white">#FFFFFF</color>
+
+    <!-- Visteon Light Automotive Theme Palette -->
+    <color name="visteon_bg">#F6F8FB</color>
+    <color name="visteon_surface">#FFFFFF</color>
+    <color name="visteon_surface_subtle">#F1F5F9</color>
+    <color name="visteon_code_bg">#F8FAFC</color>
+    <color name="visteon_border">#E2E8F0</color>
+    <color name="visteon_border_strong">#CBD5E1</color>
+
+    <!-- Brand & Accent (Automotive Blue) -->
+    <color name="visteon_primary">#1565C0</color>
+    <color name="visteon_primary_dark">#0D47A1</color>
+    <color name="visteon_primary_bright">#1D4ED8</color>
+    <color name="visteon_primary_soft">#EFF6FF</color>
+    <color name="visteon_primary_border">#BFDBFE</color>
+
+    <!-- Readable Dark Typography -->
+    <color name="visteon_text_primary">#0F172A</color>
+    <color name="visteon_text_secondary">#475569</color>
+    <color name="visteon_text_muted">#64748B</color>
+
+    <!-- Semantic Status Colors (High-Contrast on Light Surfaces) -->
+    <color name="visteon_success">#15803D</color>
+    <color name="visteon_success_soft">#DCFCE7</color>
+    <color name="visteon_warning">#B45309</color>
+    <color name="visteon_warning_soft">#FEF3C7</color>
+    <color name="visteon_danger">#DC2626</color>
+    <color name="visteon_danger_soft">#FEE2E2</color>
 </resources>

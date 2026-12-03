@@ -4,7 +4,9 @@
     xmlns:tools="http://schemas.android.com/tools"
     android:id="@+id/container"
     android:layout_width="match_parent"
-    android:layout_height="match_parent">
+    android:layout_height="match_parent"
+    android:background="@color/visteon_bg"
+    android:fitsSystemWindows="true">
 
     <org.maplibre.android.maps.MapView
         android:id="@+id/mapView"
@@ -12,10 +14,8 @@
         android:layout_height="match_parent"
         app:layout_constraintBottom_toBottomOf="parent"
         app:layout_constraintEnd_toEndOf="parent"
-        app:layout_constraintHorizontal_bias="0.0"
         app:layout_constraintStart_toStartOf="parent"
         app:layout_constraintTop_toTopOf="parent"
-        app:layout_constraintVertical_bias="0.0"
         app:maplibre_cameraTargetLat="52.039176"
         app:maplibre_cameraTargetLng="5.550339"
         app:maplibre_cameraZoom="12"
@@ -32,59 +32,17 @@
         app:maplibre_uiTiltGestures="true"
         app:maplibre_uiZoomGestures="true" />
 
-
-    <androidx.appcompat.widget.LinearLayoutCompat
-        android:id="@+id/startRouteLayout"
-        android:layout_width="0dp"
-        android:layout_height="wrap_content"
-        android:layout_marginStart="8dp"
-        android:layout_marginEnd="8dp"
-        android:layout_marginBottom="8dp"
-        android:background="@drawable/rounded_corners"
-        android:backgroundTint="@color/colorPrimaryDark"
-        android:gravity="center_vertical"
-        android:orientation="horizontal"
-        android:padding="8dp"
-        android:visibility="invisible"
-        app:layout_constraintBottom_toBottomOf="parent"
-        app:layout_constraintEnd_toEndOf="parent"
-        app:layout_constraintStart_toStartOf="parent"
-        tools:visibility="visible">
-
-        <androidx.appcompat.widget.SwitchCompat
-            android:id="@+id/simulateRouteSwitch"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:paddingStart="4dp"
-            android:text="@string/simulate_route"
-            android:textColor="@color/white"
-            app:switchPadding="8dp" />
-
-        <Space
-            android:layout_width="0dp"
-            android:layout_height="wrap_content"
-            android:layout_weight="1" />
-
-        <Button
-            android:id="@+id/startRouteButton"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginStart="8dp"
-            android:text="Start route" />
-
-    </androidx.appcompat.widget.LinearLayoutCompat>
-
-    <!-- Visteon Photon Destination Search Overlay -->
+    <!-- Clean Light Floating Destination Search Bar -->
     <androidx.cardview.widget.CardView
         android:id="@+id/searchCardView"
         android:layout_width="0dp"
         android:layout_height="wrap_content"
-        android:layout_marginStart="12dp"
+        android:layout_marginStart="14dp"
         android:layout_marginTop="12dp"
-        android:layout_marginEnd="12dp"
-        app:cardCornerRadius="8dp"
+        android:layout_marginEnd="14dp"
+        app:cardBackgroundColor="@color/visteon_surface"
+        app:cardCornerRadius="16dp"
         app:cardElevation="6dp"
-        app:cardBackgroundColor="@color/white"
         app:layout_constraintEnd_toEndOf="parent"
         app:layout_constraintStart_toStartOf="parent"
         app:layout_constraintTop_toTopOf="parent">
@@ -96,11 +54,19 @@
 
             <LinearLayout
                 android:layout_width="match_parent"
-                android:layout_height="48dp"
+                android:layout_height="52dp"
                 android:gravity="center_vertical"
                 android:orientation="horizontal"
-                android:paddingStart="12dp"
+                android:paddingStart="14dp"
                 android:paddingEnd="8dp">
+
+                <ImageView
+                    android:layout_width="20dp"
+                    android:layout_height="20dp"
+                    android:layout_marginEnd="10dp"
+                    android:contentDescription="Search"
+                    android:src="@drawable/ic_visteon_search"
+                    app:tint="@color/visteon_text_secondary" />
 
                 <EditText
                     android:id="@+id/etSearchQuery"
@@ -108,12 +74,12 @@
                     android:layout_height="match_parent"
                     android:layout_weight="1"
                     android:background="@null"
-                    android:hint="Search destination (Photon/OSM)..."
+                    android:hint="Search destination or tap map…"
                     android:imeOptions="actionSearch"
                     android:inputType="textCapWords|textAutoCorrect"
                     android:maxLines="1"
-                    android:textColor="#212121"
-                    android:textColorHint="#9E9E9E"
+                    android:textColor="@color/visteon_text_primary"
+                    android:textColorHint="@color/visteon_text_muted"
                     android:textSize="14sp" />
 
                 <ProgressBar
@@ -121,15 +87,17 @@
                     android:layout_width="20dp"
                     android:layout_height="20dp"
                     android:layout_marginEnd="6dp"
+                    android:indeterminateTint="@color/visteon_primary"
                     android:visibility="gone" />
 
                 <ImageView
                     android:id="@+id/ivClearSearch"
-                    android:layout_width="32dp"
-                    android:layout_height="32dp"
-                    android:padding="6dp"
+                    android:layout_width="44dp"
+                    android:layout_height="44dp"
+                    android:contentDescription="Clear search"
+                    android:padding="10dp"
                     android:src="@drawable/ic_delete_black_24dp"
-                    android:tint="#757575"
+                    app:tint="@color/visteon_text_secondary"
                     android:visibility="gone" />
             </LinearLayout>
 
@@ -147,18 +115,17 @@
                 android:id="@+id/searchFooterLayout"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
+                android:background="@color/visteon_surface_subtle"
                 android:orientation="vertical"
-                android:paddingStart="12dp"
-                android:paddingTop="4dp"
-                android:paddingEnd="12dp"
-                android:paddingBottom="6dp"
+                android:paddingHorizontal="16dp"
+                android:paddingVertical="6dp"
                 android:visibility="gone">
 
                 <TextView
                     android:id="@+id/tvSearchStatus"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:textColor="#E53935"
+                    android:textColor="@color/visteon_danger"
                     android:textSize="12sp"
                     android:visibility="gone" />
 
@@ -168,11 +135,100 @@
                     android:layout_height="wrap_content"
                     android:layout_marginTop="2dp"
                     android:text="Data © OpenStreetMap contributors | Powered by Photon"
-                    android:textColor="#9E9E9E"
+                    android:textColor="@color/visteon_text_muted"
                     android:textSize="10sp" />
             </LinearLayout>
         </LinearLayout>
     </androidx.cardview.widget.CardView>
+
+    <!-- Live Dashboard Connection Pill Chip -->
+    <LinearLayout
+        android:id="@+id/chipMapBtStatusContainer"
+        android:layout_width="wrap_content"
+        android:layout_height="38dp"
+        android:layout_marginStart="14dp"
+        android:layout_marginTop="10dp"
+        android:background="@drawable/bg_light_pill"
+        android:clickable="true"
+        android:elevation="4dp"
+        android:focusable="true"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingHorizontal="14dp"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintTop_toBottomOf="@id/searchCardView">
+
+        <ImageView
+            android:id="@+id/ivMapBtIcon"
+            android:layout_width="16dp"
+            android:layout_height="16dp"
+            android:layout_marginEnd="6dp"
+            android:contentDescription="Bluetooth status"
+            android:src="@drawable/ic_visteon_bluetooth"
+            app:tint="@color/visteon_text_muted" />
+
+        <TextView
+            android:id="@+id/chipMapBtStatus"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="Dashboard Disconnected"
+            android:textColor="@color/visteon_text_secondary"
+            android:textSize="12sp"
+            android:textStyle="bold" />
+    </LinearLayout>
+
+    <!-- Clean Elevated Light Bottom Route Bar -->
+    <androidx.appcompat.widget.LinearLayoutCompat
+        android:id="@+id/startRouteLayout"
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:layout_marginStart="14dp"
+        android:layout_marginEnd="14dp"
+        android:layout_marginBottom="16dp"
+        android:background="@drawable/bg_light_card"
+        android:elevation="6dp"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingHorizontal="16dp"
+        android:paddingVertical="12dp"
+        android:visibility="invisible"
+        app:layout_constraintBottom_toBottomOf="parent"
+        app:layout_constraintEnd_toEndOf="parent"
+        app:layout_constraintStart_toStartOf="parent"
+        tools:visibility="visible">
+
+        <androidx.appcompat.widget.SwitchCompat
+            android:id="@+id/simulateRouteSwitch"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:minHeight="48dp"
+            android:paddingStart="4dp"
+            android:text="@string/simulate_route"
+            android:textColor="@color/visteon_text_primary"
+            android:textSize="13sp"
+            app:switchPadding="8dp" />
+
+        <Space
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1" />
+
+        <Button
+            android:id="@+id/startRouteButton"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="8dp"
+            android:backgroundTint="@color/visteon_primary"
+            android:minHeight="48dp"
+            android:paddingHorizontal="20dp"
+            android:text="Start Route"
+            android:textAllCaps="false"
+            android:textColor="#FFFFFF"
+            android:textSize="14sp"
+            android:textStyle="bold"
+            app:cornerRadius="12dp" />
+
+    </androidx.appcompat.widget.LinearLayoutCompat>
 
     <!-- Hidden stub to satisfy ViewBinding in unmodified demo activities (GraphHopperNavigationActivity / NavigationUIActivity) -->
     <View

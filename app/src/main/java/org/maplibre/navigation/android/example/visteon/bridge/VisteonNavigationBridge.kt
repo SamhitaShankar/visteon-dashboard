@@ -12,18 +12,30 @@ import android.view.ViewGroup
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.LifecycleOwner
 import com.google.android.material.floatingactionbutton.FloatingActionButton
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
 import org.maplibre.navigation.android.example.BuildConfig
 import org.maplibre.navigation.android.example.R
+import org.maplibre.navigation.android.example.visteon.location.SpeedLimitSource
+import org.maplibre.navigation.android.example.visteon.location.VariableSimulationSnapshot
+import org.maplibre.navigation.android.example.visteon.location.VariableSpeedRouteSimulator
+import org.maplibre.navigation.android.example.visteon.location.VisteonLocationTracker
 import org.maplibre.navigation.android.example.visteon.model.VisteonLaneGuidance
 import org.maplibre.navigation.android.example.visteon.model.VisteonNavigationState
+import org.maplibre.navigation.android.example.visteon.route.PreparedRouteSnapshot
 import org.maplibre.navigation.android.example.visteon.route.ValhallaRoutingService
+import org.maplibre.navigation.android.example.visteon.route.VisteonRouteProcessor
 import org.maplibre.navigation.android.example.visteon.settings.VisteonAppPreferences
 import org.maplibre.navigation.android.example.visteon.ui.VisteonDiagnosticsOverlay
 import org.maplibre.navigation.android.example.visteon.ui.VisteonMainActivity
 import org.maplibre.navigation.android.example.visteon.ui.VisteonPrimaryTab
+import org.maplibre.navigation.android.navigation.ui.v5.MapLibreNavigationActivity
 import org.maplibre.navigation.android.navigation.ui.v5.NavigationView
 import org.maplibre.navigation.android.navigation.ui.v5.instruction.turnlane.TurnLaneResolver
 import org.maplibre.navigation.android.navigation.ui.v5.listeners.NavigationCustomViewBinder
@@ -38,6 +50,7 @@ import org.maplibre.navigation.core.milestone.MilestoneEventListener
 import org.maplibre.navigation.core.models.BannerComponents
 import org.maplibre.navigation.core.models.BannerInstructions
 import org.maplibre.navigation.core.models.DirectionsRoute
+import org.maplibre.navigation.core.models.SpeedLimit
 import org.maplibre.navigation.core.models.UnitType
 import org.maplibre.navigation.core.navigation.MapLibreNavigationOptions
 import org.maplibre.navigation.core.routeprogress.ProgressChangeListener
@@ -51,6 +64,7 @@ import java.util.Calendar
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 
 data class NavCommandExecutionResult(
     val success: Boolean,
@@ -67,7 +81,20 @@ object VisteonNavigationBridge : ProgressChangeListener, MilestoneEventListener,
     private val _navigationState = MutableStateFlow(VisteonNavigationState.IDLE)
     val navigationState: StateFlow<VisteonNavigationState> = _navigationState.asStateFlow()
 
+    private val _activeRoute = MutableStateFlow<PreparedRouteSnapshot?>(null)
+    val activeRoute: StateFlow<PreparedRouteSnapshot?> = _activeRoute.asStateFlow()
+
+    private val _simulationSnapshot = MutableStateFlow(VariableSimulationSnapshot())
+    val simulationSnapshot: StateFlow<VariableSimulationSnapshot> = _simulationSnapshot.asStateFlow()
+
+    private val simObserverScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private var simObserverJob: Job? = null
+
+    @Volatile
+    private var activeSimulator: VariableSpeedRouteSimulator? = null
+
     private val routeUtils = RouteUtils()
+    private val sessionSeq = AtomicInteger(1)
     private var distanceFormatter: DistanceFormatter? = null
     private var isSimulating: Boolean = false
     private var lastBannerInstructions: BannerInstructions? = null
@@ -81,7 +108,15 @@ object VisteonNavigationBridge : ProgressChangeListener, MilestoneEventListener,
     @Volatile
     private var isLaunchingSession: Boolean = false
 
-    // Destination Telemetry
+    // Authoritative Session & Destination Telemetry
+    @Volatile
+    private var currentSessionId: String? = null
+    @Volatile
+    private var currentRouteRevision: Int = 0
+    @Volatile
+    private var currentOriginLat: Double? = null
+    @Volatile
+    private var currentOriginLon: Double? = null
     private var currentDestinationName: String? = null
     private var currentDestinationLat: Double? = null
     private var currentDestinationLon: Double? = null
@@ -188,10 +223,18 @@ object VisteonNavigationBridge : ProgressChangeListener, MilestoneEventListener,
         destinationLat: Double? = null,
         destinationLon: Double? = null,
         valhallaUrl: String? = null,
-        language: String? = null
+        language: String? = null,
+        initialRoute: DirectionsRoute? = null,
+        originLat: Double? = null,
+        originLon: Double? = null
     ) {
         this.appContext = context.applicationContext
         this.isSimulating = isSimulated
+        val now = System.currentTimeMillis()
+        this.currentSessionId = "nav-$now-${sessionSeq.getAndIncrement()}"
+        this.currentRouteRevision = 0
+        this.currentOriginLat = originLat
+        this.currentOriginLon = originLon
         this.currentDestinationName = destinationName
         this.currentDestinationLat = destinationLat
         this.currentDestinationLon = destinationLon
@@ -214,14 +257,101 @@ object VisteonNavigationBridge : ProgressChangeListener, MilestoneEventListener,
             MapLibreNavigationOptions.RoundingIncrement.ROUNDING_INCREMENT_FIFTY
         )
         this.lastBannerInstructions = null
+
+        val prepared = if (initialRoute != null) {
+            updateAuthoritativeRoute(initialRoute, originLat, originLon, now)
+        } else {
+            _activeRoute.value = null
+            null
+        }
+
+        activeSimulator?.stopSimulationLoop()
+        simObserverJob?.cancel()
+        if (isSimulated) {
+            val sim = VariableSpeedRouteSimulator(
+                initialRoute = initialRoute,
+                sampleSink = { sample -> VisteonLocationTracker.onSimulatorSample(sample) }
+            )
+            sim.setGpsLossListener { lost ->
+                VisteonLocationTracker.setSimulatedGpsLost(lost)
+            }
+            activeSimulator = sim
+            MapLibreNavigationActivity.setCustomLocationEngine(sim)
+            simObserverJob = simObserverScope.launch {
+                sim.simState.collect { snap -> _simulationSnapshot.value = snap }
+            }
+        } else {
+            activeSimulator = null
+            _simulationSnapshot.value = VariableSimulationSnapshot()
+            MapLibreNavigationActivity.setCustomLocationEngine(null)
+        }
+
+        VisteonLocationTracker.init(context.applicationContext)
+        VisteonLocationTracker.updateNavigationContext(
+            isNavigating = true,
+            isSimulated = isSimulated,
+            sessionId = currentSessionId,
+            routeId = prepared?.routeId,
+            routeRevision = prepared?.revision ?: 0,
+            routeTotalDistanceMeters = prepared?.totalDistanceMeters,
+            routeDistanceTraveledMeters = if (prepared != null) 0.0 else null,
+            routeDistanceRemainingMeters = prepared?.totalDistanceMeters,
+            routeProgressFraction = if (prepared != null) 0f else null
+        )
+
         _navigationState.value = VisteonNavigationState(
             isNavigating = true,
             isSimulated = isSimulated,
+            sessionId = currentSessionId,
+            routeId = prepared?.routeId,
+            routeRevision = prepared?.revision ?: 0,
+            routeTotalDistanceMeters = prepared?.totalDistanceMeters,
+            routeTotalDurationSeconds = prepared?.totalDurationSeconds,
+            routeDistanceTraveledMeters = if (prepared != null) 0.0 else null,
+            routeProgressFraction = if (prepared != null) 0f else null,
+            routeDistanceRemainingMeters = prepared?.totalDistanceMeters,
+            routeDurationRemainingSeconds = prepared?.totalDurationSeconds,
+            originLatitude = prepared?.originLatitude ?: originLat,
+            originLongitude = prepared?.originLongitude ?: originLon,
             destinationName = destinationName,
-            destinationLatitude = destinationLat,
-            destinationLongitude = destinationLon,
-            timestampMs = System.currentTimeMillis()
+            destinationLatitude = prepared?.destinationLatitude ?: destinationLat,
+            destinationLongitude = prepared?.destinationLongitude ?: destinationLon,
+            timestampMs = now
         )
+    }
+
+    @Synchronized
+    private fun updateAuthoritativeRoute(
+        route: DirectionsRoute,
+        originLatFallback: Double? = null,
+        originLonFallback: Double? = null,
+        nowMs: Long = System.currentTimeMillis()
+    ): PreparedRouteSnapshot? {
+        val sid = currentSessionId ?: "nav-$nowMs-${sessionSeq.getAndIncrement()}".also { currentSessionId = it }
+        val normalizedGeom = route.geometry.trim()
+        val existing = _activeRoute.value
+        if (existing != null && existing.sessionId == sid && existing.polyline == normalizedGeom) {
+            return existing
+        }
+        val nextRev = currentRouteRevision + 1
+        val snapshot = VisteonRouteProcessor.prepareFromDirectionsRoute(
+            sessionId = sid,
+            revision = nextRev,
+            route = route,
+            destinationName = currentDestinationName,
+            destinationLat = currentDestinationLat,
+            destinationLon = currentDestinationLon,
+            originLatFallback = originLatFallback ?: currentOriginLat,
+            originLonFallback = originLonFallback ?: currentOriginLon,
+            isSimulated = isSimulating,
+            timestampMs = nowMs
+        ) ?: return existing
+
+        currentRouteRevision = nextRev
+        if (currentOriginLat == null) currentOriginLat = snapshot.originLatitude
+        if (currentOriginLon == null) currentOriginLon = snapshot.originLongitude
+        _activeRoute.value = snapshot
+        return snapshot
     }
 
     /**
@@ -238,13 +368,98 @@ object VisteonNavigationBridge : ProgressChangeListener, MilestoneEventListener,
         activeActivityRef?.clear()
         activeActivityRef = null
         lastBannerInstructions = null
+        currentSessionId = null
+        currentRouteRevision = 0
+        currentOriginLat = null
+        currentOriginLon = null
         currentDestinationName = null
         currentDestinationLat = null
         currentDestinationLon = null
         lastKnownLocation = null
+        simObserverJob?.cancel()
+        simObserverJob = null
+        activeSimulator?.stopSimulationLoop()
+        activeSimulator = null
+        _simulationSnapshot.value = VariableSimulationSnapshot()
+        MapLibreNavigationActivity.setCustomLocationEngine(null)
+        VisteonLocationTracker.updateNavigationContext(
+            isNavigating = false,
+            isSimulated = false,
+            sessionId = null,
+            routeId = null,
+            routeRevision = 0,
+            routeTotalDistanceMeters = null,
+            routeDistanceTraveledMeters = null,
+            routeDistanceRemainingMeters = null,
+            routeProgressFraction = null
+        )
+        _activeRoute.value = null
         _navigationState.value = VisteonNavigationState.IDLE.copy(
             timestampMs = System.currentTimeMillis()
         )
+    }
+
+    fun simSetAutoProfile() {
+        activeSimulator?.setAutoDrivingProfile()
+    }
+
+    fun simSetTargetSpeedKmh(kmh: Float) {
+        activeSimulator?.setManualTargetSpeedKmh(kmh)
+    }
+
+    fun simAccelerate(deltaKmh: Float = 15f) {
+        activeSimulator?.accelerateBy(deltaKmh)
+    }
+
+    fun simBrake(deltaKmh: Float = 15f) {
+        activeSimulator?.brakeBy(deltaKmh)
+    }
+
+    fun simCruise() {
+        activeSimulator?.cruiseAtCurrentSpeed()
+    }
+
+    fun simStop() {
+        activeSimulator?.stopVehicle()
+    }
+
+    fun simReset() {
+        activeSimulator?.resetSimulation()
+    }
+
+    fun simSetSimulatedSpeedLimitKmh(limitKmh: Float?) {
+        activeSimulator?.setSimulatedSpeedLimitKmh(limitKmh)
+    }
+
+    fun simTriggerOverspeed(limitKmh: Float? = null, targetKmh: Float? = null, holdMs: Long = 5_000L) {
+        val sim = activeSimulator ?: return
+        val resolvedLimit = limitKmh ?: sim.simState.value.simulatedSpeedLimitKmh ?: VariableSpeedRouteSimulator.DEFAULT_SIM_SPEED_LIMIT_KMH
+        val resolvedTarget = targetKmh ?: maxOf(resolvedLimit + 25f, VariableSpeedRouteSimulator.DEFAULT_OVERSPEED_TARGET_KMH)
+        sim.triggerOverspeedScenario(resolvedLimit, resolvedTarget, holdMs)
+    }
+
+    fun simTriggerHarshBraking(decelMps2: Float = 5.0f) {
+        activeSimulator?.triggerHarshBrakingScenario(decelMps2 = decelMps2)
+    }
+
+    fun simTriggerHarshAcceleration(accelMps2: Float = 3.5f) {
+        activeSimulator?.triggerHarshAccelerationScenario(accelMps2 = accelMps2)
+    }
+
+    fun simTriggerStopAndGo() {
+        activeSimulator?.triggerStopAndGoScenario()
+    }
+
+    fun simTriggerGpsLossAndRecovery(lossMs: Long = 6_000L) {
+        activeSimulator?.triggerGpsLossAndRecoveryScenario(lossDurationMs = lossMs)
+    }
+
+    fun simReturnToNormalDriving() {
+        activeSimulator?.returnToNormalDriving()
+    }
+
+    fun simResetAllScenarios() {
+        activeSimulator?.resetAllScenarios()
     }
 
     override fun onNavigationRunning() {
@@ -455,6 +670,7 @@ object VisteonNavigationBridge : ProgressChangeListener, MilestoneEventListener,
             longitude = offsetLon
         )
 
+        activeSimulator?.triggerOffRouteOverride(simulatedOffRouteLocation)
         navView.simulateOffRoute(simulatedOffRouteLocation)
         // Also trigger the Valhalla reroute pipeline directly to ensure testability
         triggerValhallaReroute(offsetLat, offsetLon)
@@ -491,12 +707,22 @@ object VisteonNavigationBridge : ProgressChangeListener, MilestoneEventListener,
             onSuccess = { newRoute ->
                 isReroutingInFlight = false
                 hasArrivedFlag = false
+                val nowDone = System.currentTimeMillis()
+                val updatedSnapshot = updateAuthoritativeRoute(newRoute, originLat, originLon, nowDone)
                 _navigationState.value = _navigationState.value.copy(
+                    sessionId = updatedSnapshot?.sessionId ?: currentSessionId,
+                    routeId = updatedSnapshot?.routeId ?: _activeRoute.value?.routeId,
+                    routeRevision = updatedSnapshot?.revision ?: currentRouteRevision,
+                    routeTotalDistanceMeters = updatedSnapshot?.totalDistanceMeters ?: newRoute.distance,
+                    routeTotalDurationSeconds = updatedSnapshot?.totalDurationSeconds ?: newRoute.duration,
+                    routeDistanceTraveledMeters = 0.0,
+                    routeProgressFraction = 0f,
                     isRerouting = false,
                     hasArrived = false,
-                    timestampMs = System.currentTimeMillis()
+                    timestampMs = nowDone
                 )
-                Timber.i("Valhalla reroute succeeded. Updating active navigation route.")
+                Timber.i("Valhalla reroute succeeded. Updating active navigation route (rev=%d).", currentRouteRevision)
+                activeSimulator?.assignRoute(newRoute)
                 navView.post {
                     navView.updateRoute(newRoute)
                 }
@@ -560,6 +786,10 @@ object VisteonNavigationBridge : ProgressChangeListener, MilestoneEventListener,
         val maneuverModifier = primaryBanner?.modifier ?: maneuver.modifier
         val maneuverTypeRaw = primaryBanner?.type?.text ?: maneuver.type?.text
         val maneuverModifierRaw = primaryBanner?.modifier?.text ?: maneuver.modifier?.text
+        val stepIndex = legProgress.stepIndex
+        val legIndex = routeProgress.legIndex
+        val maneuverId = "L$legIndex-S$stepIndex:${maneuverTypeRaw ?: "none"}:${maneuverModifierRaw ?: "none"}" +
+            (maneuver.exit?.let { ":E$it" } ?: "")
 
         val instructionText = primaryBanner?.text
             ?: maneuver.instruction
@@ -623,10 +853,47 @@ object VisteonNavigationBridge : ProgressChangeListener, MilestoneEventListener,
 
         val resolvedLanes = bannerLanes ?: intersectionLanes
         val mutedNow = runCatching { activeNavigationViewRef?.get()?.isVoiceMuted() }.getOrNull()
+        val routeSnapshot = updateAuthoritativeRoute(
+            route = routeProgress.directionsRoute,
+            originLatFallback = location.latitude,
+            originLonFallback = location.longitude,
+            nowMs = currentEpoch
+        )
+        val totalRouteDist = routeSnapshot?.totalDistanceMeters ?: routeProgress.directionsRoute.distance
+        val totalRouteDur = routeSnapshot?.totalDurationSeconds ?: routeProgress.directionsRoute.duration
+        val traveledMeters = routeProgress.distanceTraveled.coerceAtLeast(0.0)
+        val progressFrac = routeProgress.fractionTraveled.coerceIn(0f, 1f)
+        val (resolvedSpeedLimitKmh, resolvedSpeedLimitSource, resolvedSpeedLimitValid) =
+            resolveSpeedLimit(routeProgress, isSimulating, activeSimulator?.simState?.value?.simulatedSpeedLimitKmh)
+
+        VisteonLocationTracker.updateNavigationContext(
+            isNavigating = true,
+            isSimulated = isSimulating,
+            sessionId = routeSnapshot?.sessionId ?: currentSessionId,
+            routeId = routeSnapshot?.routeId,
+            routeRevision = routeSnapshot?.revision ?: currentRouteRevision,
+            routeTotalDistanceMeters = totalRouteDist,
+            routeDistanceTraveledMeters = traveledMeters,
+            routeDistanceRemainingMeters = routeDistMeters,
+            routeProgressFraction = progressFrac,
+            speedLimitKmh = resolvedSpeedLimitKmh,
+            speedLimitSource = resolvedSpeedLimitSource,
+            isSpeedLimitValid = resolvedSpeedLimitValid
+        )
+        if (!isSimulating) {
+            VisteonLocationTracker.onNavigationLocationTick(
+                location = location,
+                isSimulated = false
+            )
+        }
 
         _navigationState.value = VisteonNavigationState(
             isNavigating = true,
             isSimulated = isSimulating,
+            sessionId = routeSnapshot?.sessionId ?: currentSessionId,
+            routeId = routeSnapshot?.routeId,
+            routeRevision = routeSnapshot?.revision ?: currentRouteRevision,
+            maneuverId = maneuverId,
             maneuverType = maneuverType,
             maneuverModifier = maneuverModifier,
             maneuverTypeRaw = maneuverTypeRaw,
@@ -640,6 +907,10 @@ object VisteonNavigationBridge : ProgressChangeListener, MilestoneEventListener,
             isVoiceMuted = mutedNow,
             stepDistanceRemainingMeters = stepDistMeters,
             formattedStepDistance = formattedStepDist,
+            routeTotalDistanceMeters = totalRouteDist,
+            routeTotalDurationSeconds = totalRouteDur,
+            routeDistanceTraveledMeters = traveledMeters,
+            routeProgressFraction = progressFrac,
             routeDistanceRemainingMeters = routeDistMeters,
             formattedRouteDistance = formattedRouteDist,
             routeDurationRemainingSeconds = routeDurationSec,
@@ -650,11 +921,53 @@ object VisteonNavigationBridge : ProgressChangeListener, MilestoneEventListener,
             currentLongitude = location.longitude,
             currentBearing = location.bearing,
             currentSpeedKmh = speedKmh,
+            speedLimitKmh = resolvedSpeedLimitKmh,
+            speedLimitSource = resolvedSpeedLimitSource,
+            isSpeedLimitValid = resolvedSpeedLimitValid,
+            originLatitude = routeSnapshot?.originLatitude ?: currentOriginLat,
+            originLongitude = routeSnapshot?.originLongitude ?: currentOriginLon,
             destinationName = currentDestinationName,
             destinationLatitude = currentDestinationLat,
             destinationLongitude = currentDestinationLon,
             timestampMs = currentEpoch
         )
+    }
+
+    internal fun resolveSpeedLimit(
+        routeProgress: RouteProgress,
+        isSimulated: Boolean,
+        simulatedLimitKmh: Float?
+    ): Triple<Float?, SpeedLimitSource, Boolean> {
+        return resolveSpeedLimitFromMaxSpeed(
+            maxSpeed = routeProgress.currentLegAnnotation?.maxSpeed,
+            isSimulated = isSimulated,
+            simulatedLimitKmh = simulatedLimitKmh
+        )
+    }
+
+    internal fun resolveSpeedLimitFromMaxSpeed(
+        maxSpeed: org.maplibre.navigation.core.models.MaxSpeed?,
+        isSimulated: Boolean,
+        simulatedLimitKmh: Float?
+    ): Triple<Float?, SpeedLimitSource, Boolean> {
+        if (isSimulated) {
+            val cleanSim = simulatedLimitKmh?.takeIf { it.isFinite() && it > 0f }
+            return if (cleanSim != null) {
+                Triple(cleanSim, SpeedLimitSource.SIMULATED, true)
+            } else {
+                Triple(null, SpeedLimitSource.UNKNOWN, false)
+            }
+        }
+        if (maxSpeed == null || maxSpeed.unknown == true || maxSpeed.none == true) {
+            return Triple(null, SpeedLimitSource.UNKNOWN, false)
+        }
+        val rawSpeed = maxSpeed.speed ?: return Triple(null, SpeedLimitSource.UNKNOWN, false)
+        if (rawSpeed <= 0) return Triple(null, SpeedLimitSource.UNKNOWN, false)
+        val kmh = when (maxSpeed.unit) {
+            SpeedLimit.Unit.MPH -> rawSpeed * 1.60934f
+            SpeedLimit.Unit.KMPH, null -> rawSpeed.toFloat()
+        }
+        return Triple(kmh, SpeedLimitSource.ROUTE_ANNOTATION, true)
     }
 
     private fun formatDuration(seconds: Double): String {

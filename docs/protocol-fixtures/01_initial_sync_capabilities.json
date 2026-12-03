@@ -1,0 +1,129 @@
+{
+  "scenario": "initial_connection_and_capability_exchange",
+  "description": "Connect/READY sequence emitted on physical RFCOMM or BLE handshake without disturbing playback or guidance.",
+  "frames": [
+    {
+      "v": 1,
+      "id": 1,
+      "t": "dev_info",
+      "p": {
+        "device_id": "visteon-android",
+        "model": "Pixel_8_Test",
+        "fw": "day6c.4-v1",
+        "proto_v": 1,
+        "tx": "BLUETOOTH_CLASSIC_RFCOMM",
+        "max_mtu": null,
+        "max_msg": 1024,
+        "max_rfcomm": 4096,
+        "max_art_bytes": 24576,
+        "max_rte_chunk": 1800,
+        "max_art_chunk": 1800,
+        "telem_ms": 250,
+        "caps": ["nav", "route", "veh", "sim", "media", "art", "notif", "call_alert"],
+        "msg_types": [
+          "dev_info", "nav_state", "veh_state", "route_meta", "route_chunk",
+          "route_end", "route_clear", "media_state", "artwork_meta", "artwork_chunk",
+          "artwork_end", "notif_event", "notif_state", "cmd_res"
+        ],
+        "cmds": [
+          "PING", "GET_CAPABILITIES", "GET_SYNC", "GET_NAV", "GET_ROUTE", "GET_VEHICLE",
+          "MUTE_NAV", "UNMUTE_NAV", "STOP_NAV", "MEDIA_PLAY", "MEDIA_PAUSE",
+          "MEDIA_NEXT", "MEDIA_PREV", "MEDIA_SEEK", "MEDIA_GET_STATE",
+          "MEDIA_VOLUME_UP", "MEDIA_VOLUME_DOWN", "MEDIA_SET_VOLUME"
+        ],
+        "res_cmds": ["CALL_ANSWER", "CALL_DECLINE", "CALL_END"],
+        "avail": {
+          "perm_loc": true,
+          "perm_notif": true,
+          "gps_avail": true,
+          "nav_act": false,
+          "trk_en": true,
+          "sim_en": false,
+          "media_act": false,
+          "bt_ready": true
+        },
+        "ts_ms": 1733200000000
+      }
+    },
+    {
+      "v": 1,
+      "id": 2,
+      "t": "nav_state",
+      "p": {
+        "act": false,
+        "sim": false,
+        "ts_ms": 1733200000010
+      }
+    },
+    {
+      "v": 1,
+      "id": 3,
+      "t": "veh_state",
+      "p": {
+        "trk": "DASHBOARD_TRACKING_REAL_GPS",
+        "stat": "ACTIVE",
+        "src": "REAL_GPS",
+        "perm": true,
+        "gps": true,
+        "vld": true,
+        "frsh": true,
+        "mov": false,
+        "nav": false,
+        "lat": 12.971599,
+        "lon": 77.594563,
+        "spd_mps": 0.0,
+        "spd_kmh": 0.0,
+        "acc_mps2": 0.0,
+        "brg": 0.0,
+        "hacc_m": 4.2,
+        "fix_ms": 1733200000000,
+        "age_ms": 20,
+        "ts_ms": 1733200000020
+      }
+    },
+    {
+      "v": 1,
+      "id": 4,
+      "t": "route_clear",
+      "p": {
+        "sid": null,
+        "reason": "SESSION_READY_IDLE",
+        "ts_ms": 1733200000030
+      }
+    },
+    {
+      "v": 1,
+      "id": 5,
+      "t": "media_state",
+      "p": {
+        "perm": true,
+        "act": false,
+        "state": "NONE",
+        "vol": 8,
+        "max_vol": 15,
+        "art": false,
+        "ts_ms": 1733200000040
+      }
+    },
+    {
+      "v": 1,
+      "id": 6,
+      "t": "notif_state",
+      "p": {
+        "perm": true,
+        "dnd": false,
+        "snd": "CHIME",
+        "priv": "SENDER_AND_PREVIEW",
+        "call": null,
+        "msg": null,
+        "ts_ms": 1733200000050
+      }
+    }
+  ],
+  "expected_receiver_outcomes": [
+    "Store protocol version v=1, capabilities, command list, and runtime permission flags from dev_info.",
+    "Leave navigation panel idle (act=false) and clear any cached route on route_clear.",
+    "Position vehicle marker at (12.971599, 77.594563) in standalone tracking mode (mov=false).",
+    "Display 'Play music to get started' empty media state and clear active alert banners."
+  ]
+}

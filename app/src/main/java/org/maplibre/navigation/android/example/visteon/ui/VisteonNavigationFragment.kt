@@ -168,13 +168,16 @@ class VisteonNavigationFragment :
                 .build()
 
             VisteonNavigationBridge.prepareSession(
-                requireContext(),
-                simEnabled,
-                selectedDestinationTitle,
-                destination?.latitude,
-                destination?.longitude,
-                getString(R.string.valhalla_url),
-                language
+                context = requireContext(),
+                isSimulated = simEnabled,
+                destinationName = selectedDestinationTitle,
+                destinationLat = destination?.latitude,
+                destinationLon = destination?.longitude,
+                valhallaUrl = getString(R.string.valhalla_url),
+                language = language,
+                initialRoute = activeRoute,
+                originLat = userLocation.latitude,
+                originLon = userLocation.longitude
             )
             MapLibreNavigationActivity.setCustomProgressChangeListener(VisteonNavigationBridge)
             MapLibreNavigationActivity.setCustomMilestoneEventListener(VisteonNavigationBridge)

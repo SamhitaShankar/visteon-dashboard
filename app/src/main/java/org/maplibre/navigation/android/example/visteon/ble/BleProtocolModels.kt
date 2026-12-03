@@ -22,6 +22,15 @@ object BleMessageType {
     const val NOTIF_EVENT = "notif_event"
     const val NOTIF_STATE = "notif_state"
 
+    // Day 6C.1 Route Geometry & Lifecycle Synchronization types
+    const val ROUTE_META = "route_meta"
+    const val ROUTE_CHUNK = "route_chunk"
+    const val ROUTE_END = "route_end"
+    const val ROUTE_CLEAR = "route_clear"
+
+    // Day 6C.2/6C.3 Continuous Vehicle Telemetry (real & simulated, in & outside nav)
+    const val VEHICLE_STATE = "veh_state"
+
     // Backward-compatible alias + reserved call command types
     const val MEDIA_STATE_RESERVED = MEDIA_STATE
     const val CALL_STATE_RESERVED = NOTIF_STATE
@@ -34,7 +43,11 @@ object BleMessageType {
  */
 object BleCommandName {
     const val PING = "PING"
+    const val GET_CAPABILITIES = "GET_CAPABILITIES"
+    const val GET_SYNC = "GET_SYNC"
     const val GET_NAV = "GET_NAV"
+    const val GET_ROUTE = "GET_ROUTE"
+    const val GET_VEHICLE = "GET_VEHICLE"
     const val MUTE_NAV = "MUTE_NAV"
     const val UNMUTE_NAV = "UNMUTE_NAV"
     const val STOP_NAV = "STOP_NAV"
@@ -77,9 +90,13 @@ data class BleLanePayload(
 data class BleNavTelemetryPayload(
     @SerialName("act") val isNavigating: Boolean,
     @SerialName("sim") val isSimulated: Boolean,
+    @SerialName("sid") val sessionId: String? = null,
+    @SerialName("rid") val routeId: String? = null,
+    @SerialName("rev") val routeRevision: Int? = null,
     @SerialName("dst") val destinationName: String? = null,
     @SerialName("dlat") val destinationLatitude: Double? = null,
     @SerialName("dlon") val destinationLongitude: Double? = null,
+    @SerialName("man_id") val maneuverId: String? = null,
     @SerialName("mt") val maneuverType: String? = null,
     @SerialName("mm") val maneuverModifier: String? = null,
     @SerialName("rext") val roundaboutExitNumber: Int? = null,
@@ -91,6 +108,9 @@ data class BleNavTelemetryPayload(
     @SerialName("mute") val isVoiceMuted: Boolean? = null,
     @SerialName("sdist_m") val stepDistanceRemainingMeters: Double? = null,
     @SerialName("sdist_txt") val formattedStepDistance: String? = null,
+    @SerialName("rtot_m") val routeTotalDistanceMeters: Double? = null,
+    @SerialName("rtrav_m") val routeDistanceTraveledMeters: Double? = null,
+    @SerialName("rprog") val routeProgressFraction: Float? = null,
     @SerialName("rdist_m") val routeDistanceRemainingMeters: Double? = null,
     @SerialName("rdist_txt") val formattedRouteDistance: String? = null,
     @SerialName("rdur_s") val routeDurationRemainingSeconds: Double? = null,
@@ -101,6 +121,16 @@ data class BleNavTelemetryPayload(
     @SerialName("lon") val currentLongitude: Double? = null,
     @SerialName("brg") val currentBearing: Float? = null,
     @SerialName("spd_kmh") val currentSpeedKmh: Float? = null,
+    @SerialName("spd_mps") val currentSpeedMps: Float? = null,
+    @SerialName("acc_mps2") val longitudinalAccelerationMps2: Float? = null,
+    @SerialName("hacc_m") val horizontalAccuracyMeters: Float? = null,
+    @SerialName("src") val locationSource: String? = null,
+    @SerialName("mov") val isMoving: Boolean? = null,
+    @SerialName("loc_stat") val locationStatus: String? = null,
+    @SerialName("fix_ms") val fixTimestampMs: Long? = null,
+    @SerialName("slim_kmh") val speedLimitKmh: Float? = null,
+    @SerialName("slim_src") val speedLimitSource: String? = null,
+    @SerialName("slim_vld") val isSpeedLimitValid: Boolean? = null,
     @SerialName("ts_ms") val timestampMs: Long
 )
 
@@ -119,7 +149,20 @@ data class BleCommandResultPayload(
     @SerialName("msg") val message: String,
     @SerialName("nav") val navState: BleNavTelemetryPayload? = null,
     @SerialName("media") val mediaState: BleMediaStatePayload? = null,
+    @SerialName("dev_info") val deviceInfo: BleDeviceInfoPayload? = null,
     @SerialName("data") val data: Map<String, String> = emptyMap()
+)
+
+@Serializable
+data class BleAvailabilityPayload(
+    @SerialName("perm_loc") val hasLocationPermission: Boolean = false,
+    @SerialName("perm_notif") val hasNotificationAccess: Boolean = false,
+    @SerialName("gps_avail") val isGpsAvailable: Boolean = false,
+    @SerialName("nav_act") val isNavigationActive: Boolean = false,
+    @SerialName("trk_en") val isDashboardTrackingEnabled: Boolean = false,
+    @SerialName("sim_en") val isSimulationEnabled: Boolean = false,
+    @SerialName("media_act") val hasActiveMediaSession: Boolean = false,
+    @SerialName("bt_ready") val isBluetoothReady: Boolean = false
 )
 
 @Serializable
@@ -127,9 +170,21 @@ data class BleDeviceInfoPayload(
     @SerialName("device_id") val deviceId: String? = null,
     @SerialName("model") val model: String? = null,
     @SerialName("fw") val firmwareVersion: String? = null,
+    @SerialName("proto_v") val protocolVersion: Int = VisteonBleConstants.PROTOCOL_VERSION,
+    @SerialName("tx") val activeTransport: String? = null,
     @SerialName("max_mtu") val maxMtu: Int? = null,
     @SerialName("max_msg") val maxMessageBytes: Int? = null,
-    @SerialName("caps") val capabilities: List<String> = emptyList()
+    @SerialName("max_rfcomm") val maxRfcommMessageBytes: Int? = null,
+    @SerialName("max_art_bytes") val maxArtworkBytes: Int? = null,
+    @SerialName("max_rte_chunk") val maxRouteRawChunkBytes: Int? = null,
+    @SerialName("max_art_chunk") val maxArtworkRawChunkBytes: Int? = null,
+    @SerialName("telem_ms") val telemetryIntervalMs: Long? = VisteonBleConstants.TELEMETRY_MIN_INTERVAL_MS,
+    @SerialName("caps") val capabilities: List<String> = emptyList(),
+    @SerialName("msg_types") val supportedMessageTypes: List<String> = emptyList(),
+    @SerialName("cmds") val supportedCommands: List<String> = emptyList(),
+    @SerialName("res_cmds") val reservedCommands: List<String> = emptyList(),
+    @SerialName("avail") val availability: BleAvailabilityPayload? = null,
+    @SerialName("ts_ms") val timestampMs: Long? = null
 )
 
 @Serializable
@@ -188,6 +243,130 @@ data class BleArtworkEndPayload(
     @SerialName("art_id") val artworkId: String,
     @SerialName("status") val status: String,
     @SerialName("chunks_sent") val chunksSent: Int
+)
+
+@Serializable
+data class BleRouteMetaPayload(
+    @SerialName("sid") val sessionId: String,
+    @SerialName("rid") val routeId: String,
+    @SerialName("rev") val revision: Int,
+    @SerialName("enc") val encoding: String,
+    @SerialName("prec") val precision: Int,
+    @SerialName("bytes") val totalBytes: Int,
+    @SerialName("chunks") val totalChunks: Int,
+    @SerialName("chunk_bytes") val maxChunkBytes: Int,
+    @SerialName("sha256") val sha256Full: String,
+    @SerialName("dist_m") val totalDistanceMeters: Double,
+    @SerialName("dur_s") val totalDurationSeconds: Double,
+    @SerialName("olat") val originLatitude: Double? = null,
+    @SerialName("olon") val originLongitude: Double? = null,
+    @SerialName("dlat") val destinationLatitude: Double? = null,
+    @SerialName("dlon") val destinationLongitude: Double? = null,
+    @SerialName("dst") val destinationName: String? = null,
+    @SerialName("sim") val isSimulated: Boolean = false,
+    @SerialName("ts_ms") val timestampMs: Long
+)
+
+@Serializable
+data class BleRouteChunkPayload(
+    @SerialName("sid") val sessionId: String,
+    @SerialName("rid") val routeId: String,
+    @SerialName("rev") val revision: Int,
+    @SerialName("seq") val sequence: Int,
+    @SerialName("tot") val totalChunks: Int,
+    @SerialName("d") val dataBase64: String
+)
+
+@Serializable
+data class BleRouteEndPayload(
+    @SerialName("sid") val sessionId: String,
+    @SerialName("rid") val routeId: String,
+    @SerialName("rev") val revision: Int,
+    @SerialName("status") val status: String,
+    @SerialName("chunks_sent") val chunksSent: Int,
+    @SerialName("ts_ms") val timestampMs: Long
+)
+
+@Serializable
+data class BleRouteClearPayload(
+    @SerialName("sid") val sessionId: String? = null,
+    @SerialName("reason") val reason: String,
+    @SerialName("ts_ms") val timestampMs: Long
+)
+
+@Serializable
+data class BleRouteMetaEnvelope(
+    @SerialName("v") val version: Int = VisteonBleConstants.PROTOCOL_VERSION,
+    @SerialName("id") val messageId: Int,
+    @SerialName("t") val type: String = BleMessageType.ROUTE_META,
+    @SerialName("p") val payload: BleRouteMetaPayload
+)
+
+@Serializable
+data class BleRouteChunkEnvelope(
+    @SerialName("v") val version: Int = VisteonBleConstants.PROTOCOL_VERSION,
+    @SerialName("id") val messageId: Int,
+    @SerialName("t") val type: String = BleMessageType.ROUTE_CHUNK,
+    @SerialName("p") val payload: BleRouteChunkPayload
+)
+
+@Serializable
+data class BleRouteEndEnvelope(
+    @SerialName("v") val version: Int = VisteonBleConstants.PROTOCOL_VERSION,
+    @SerialName("id") val messageId: Int,
+    @SerialName("t") val type: String = BleMessageType.ROUTE_END,
+    @SerialName("p") val payload: BleRouteEndPayload
+)
+
+@Serializable
+data class BleRouteClearEnvelope(
+    @SerialName("v") val version: Int = VisteonBleConstants.PROTOCOL_VERSION,
+    @SerialName("id") val messageId: Int,
+    @SerialName("t") val type: String = BleMessageType.ROUTE_CLEAR,
+    @SerialName("p") val payload: BleRouteClearPayload
+)
+
+@Serializable
+data class BleVehicleTelemetryPayload(
+    @SerialName("trk") val trackingMode: String,
+    @SerialName("stat") val status: String,
+    @SerialName("src") val locationSource: String,
+    @SerialName("perm") val hasLocationPermission: Boolean,
+    @SerialName("gps") val isGpsAvailable: Boolean,
+    @SerialName("vld") val isLocationValid: Boolean,
+    @SerialName("frsh") val isLocationFresh: Boolean,
+    @SerialName("mov") val isMoving: Boolean? = null,
+    @SerialName("nav") val isNavigating: Boolean = false,
+    @SerialName("sid") val sessionId: String? = null,
+    @SerialName("rid") val routeId: String? = null,
+    @SerialName("rev") val routeRevision: Int? = null,
+    @SerialName("rtot_m") val routeTotalDistanceMeters: Double? = null,
+    @SerialName("rtrav_m") val routeDistanceTraveledMeters: Double? = null,
+    @SerialName("rdist_m") val routeDistanceRemainingMeters: Double? = null,
+    @SerialName("rprog") val routeProgressFraction: Float? = null,
+    @SerialName("lat") val latitude: Double? = null,
+    @SerialName("lon") val longitude: Double? = null,
+    @SerialName("spd_mps") val speedMps: Float? = null,
+    @SerialName("spd_kmh") val speedKmh: Float? = null,
+    @SerialName("acc_mps2") val longitudinalAccelerationMps2: Float? = null,
+    @SerialName("brg") val bearingDegrees: Float? = null,
+    @SerialName("hacc_m") val horizontalAccuracyMeters: Float? = null,
+    @SerialName("sacc_mps") val speedAccuracyMps: Float? = null,
+    @SerialName("bacc_deg") val bearingAccuracyDegrees: Float? = null,
+    @SerialName("fix_ms") val fixTimestampMs: Long? = null,
+    @SerialName("age_ms") val sampleAgeMs: Long? = null,
+    @SerialName("slim_kmh") val speedLimitKmh: Float? = null,
+    @SerialName("slim_src") val speedLimitSource: String? = null,
+    @SerialName("slim_vld") val isSpeedLimitValid: Boolean? = null,
+    @SerialName("ts_ms") val updateTimestampMs: Long
+)
+
+@Serializable
+data class BleVehicleTelemetryEnvelope(
+    @SerialName("v") val version: Int = VisteonBleConstants.PROTOCOL_VERSION,
+    @SerialName("id") val messageId: Int,
+    @SerialName("t") val type: String = BleMessageType.VEHICLE_STATE,
+    @SerialName("p") val payload: BleVehicleTelemetryPayload
 )
 
 @Serializable

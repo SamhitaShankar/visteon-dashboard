@@ -1,0 +1,157 @@
+{
+  "scenario": "notifications_calls_and_privacy_lifecycle",
+  "description": "Synthetic SMS, WhatsApp (APP_ONLY redacted), Instagram, and incoming call preemption ending with terminal CALL_ENDED.",
+  "frames": [
+    {
+      "v": 1,
+      "id": 70,
+      "t": "notif_event",
+      "p": {
+        "eid": "evt-sms-1",
+        "op": "POST",
+        "type": "MESSAGE",
+        "prio": "NORMAL_MESSAGE",
+        "cat": "SMS",
+        "pkg": "com.google.android.apps.messaging",
+        "app": "Messages",
+        "sender": "Sample Contact",
+        "preview": "Synthetic SMS test body",
+        "grp": null,
+        "call_state": null,
+        "snd": "CHIME",
+        "priv": "SENDER_AND_PREVIEW",
+        "sim": true,
+        "ts_ms": 1733200400000,
+        "exp_ms": 1733200412000,
+        "ttl_ms": 12000
+      }
+    },
+    {
+      "v": 1,
+      "id": 71,
+      "t": "notif_event",
+      "p": {
+        "eid": "evt-wa-1",
+        "op": "POST",
+        "type": "MESSAGE",
+        "prio": "NORMAL_MESSAGE",
+        "cat": "WHATSAPP",
+        "pkg": "com.whatsapp",
+        "app": "WhatsApp",
+        "sender": null,
+        "preview": null,
+        "grp": null,
+        "call_state": null,
+        "snd": "SILENT",
+        "priv": "APP_ONLY",
+        "sim": true,
+        "ts_ms": 1733200401000,
+        "exp_ms": 1733200413000,
+        "ttl_ms": 12000
+      }
+    },
+    {
+      "v": 1,
+      "id": 72,
+      "t": "notif_event",
+      "p": {
+        "eid": "evt-ig-1",
+        "op": "POST",
+        "type": "MESSAGE",
+        "prio": "NORMAL_MESSAGE",
+        "cat": "INSTAGRAM",
+        "pkg": "com.instagram.android",
+        "app": "Instagram",
+        "sender": "Demo Account",
+        "preview": "Arrived at waypoint",
+        "grp": null,
+        "call_state": null,
+        "snd": "CHIME",
+        "priv": "SENDER_AND_PREVIEW",
+        "sim": true,
+        "ts_ms": 1733200402000,
+        "exp_ms": 1733200414000,
+        "ttl_ms": 12000
+      }
+    },
+    {
+      "v": 1,
+      "id": 73,
+      "t": "notif_state",
+      "p": {
+        "perm": true,
+        "dnd": false,
+        "snd": "CHIME",
+        "priv": "SENDER_AND_PREVIEW",
+        "call": {
+          "eid": "evt-call-1",
+          "op": "POST",
+          "type": "INCOMING_CALL",
+          "prio": "HIGH_CALL",
+          "cat": "PHONE_CALL",
+          "pkg": "com.android.dialer",
+          "app": "Phone",
+          "sender": "Caller Example",
+          "preview": "Incoming voice call",
+          "grp": null,
+          "call_state": "RINGING",
+          "snd": "CHIME",
+          "priv": "SENDER_AND_PREVIEW",
+          "sim": true,
+          "ts_ms": 1733200403000,
+          "exp_ms": 1733200433000,
+          "ttl_ms": 30000
+        },
+        "msg": {
+          "eid": "evt-ig-1",
+          "op": "POST",
+          "type": "MESSAGE",
+          "prio": "NORMAL_MESSAGE",
+          "cat": "INSTAGRAM",
+          "pkg": "com.instagram.android",
+          "app": "Instagram",
+          "sender": "Demo Account",
+          "preview": "Arrived at waypoint",
+          "grp": null,
+          "call_state": null,
+          "snd": "CHIME",
+          "priv": "SENDER_AND_PREVIEW",
+          "sim": true,
+          "ts_ms": 1733200402000,
+          "exp_ms": 1733200414000,
+          "ttl_ms": 12000
+        },
+        "ts_ms": 1733200403010
+      }
+    },
+    {
+      "v": 1,
+      "id": 74,
+      "t": "notif_event",
+      "p": {
+        "eid": "evt-call-1",
+        "op": "REMOVE",
+        "type": "CALL_ENDED",
+        "prio": "HIGH_CALL",
+        "cat": "PHONE_CALL",
+        "pkg": "com.android.dialer",
+        "app": "Phone",
+        "sender": "Caller Example",
+        "preview": null,
+        "grp": null,
+        "call_state": "ENDED",
+        "snd": "SILENT",
+        "priv": "SENDER_AND_PREVIEW",
+        "sim": true,
+        "ts_ms": 1733200409000,
+        "exp_ms": null,
+        "ttl_ms": null
+      }
+    }
+  ],
+  "expected_receiver_outcomes": [
+    "Render APP_ONLY WhatsApp alert (id=71) with only 'New notification' / app badge and zero sender or preview.",
+    "Elevate HIGH_CALL incoming call above active Instagram message on notif_state (id=73) while keeping unexpired message available.",
+    "Dismiss active call card immediately on op=REMOVE / CALL_ENDED (id=74) and reveal remaining unexpired message if ttl_ms has not elapsed."
+  ]
+}

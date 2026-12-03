@@ -1,0 +1,122 @@
+{
+  "scenario": "automatic_rerouting_and_cancellation",
+  "description": "Reroute increments rev=2 superseding rev=1, followed later by explicit route_clear when navigation stops while dashboard GPS tracking stays active.",
+  "frames": [
+    {
+      "v": 1,
+      "id": 40,
+      "t": "nav_state",
+      "p": {
+        "act": true,
+        "sim": true,
+        "sid": "nav-1733200100000-3",
+        "rid": "route-rev1",
+        "rev": 1,
+        "rrt": true,
+        "ts_ms": 1733200120000
+      }
+    },
+    {
+      "v": 1,
+      "id": 41,
+      "t": "route_meta",
+      "p": {
+        "sid": "nav-1733200100000-3",
+        "rid": "route-rev2",
+        "rev": 2,
+        "enc": "polyline6",
+        "prec": 6,
+        "bytes": 28,
+        "chunks": 1,
+        "chunk_bytes": 450,
+        "sha256": "f70a392506d7f2928ae6a58cd6bc13e5643f5a28666b2edb3b64b82ead66f3ac",
+        "dist_m": 2150.0,
+        "dur_s": 160.0,
+        "olat": 12.9721,
+        "olon": 77.5960,
+        "dlat": 12.9756,
+        "dlon": 77.6066,
+        "dst": "MG Road Metro",
+        "sim": true,
+        "ts_ms": 1733200121000
+      }
+    },
+    {
+      "v": 1,
+      "id": 42,
+      "t": "route_chunk",
+      "p": {
+        "sid": "nav-1733200100000-3",
+        "rid": "route-rev2",
+        "rev": 2,
+        "seq": 0,
+        "tot": 1,
+        "d": "cWV7ZWlBfmN8fHFDX2liRV9pYkVfc2VLX3NlSw=="
+      }
+    },
+    {
+      "v": 1,
+      "id": 43,
+      "t": "route_end",
+      "p": {
+        "sid": "nav-1733200100000-3",
+        "rid": "route-rev2",
+        "rev": 2,
+        "status": "COMPLETE",
+        "chunks_sent": 1,
+        "ts_ms": 1733200121040
+      }
+    },
+    {
+      "v": 1,
+      "id": 44,
+      "t": "route_clear",
+      "p": {
+        "sid": "nav-1733200100000-3",
+        "reason": "NAV_ENDED_OR_CANCELED",
+        "ts_ms": 1733200180000
+      }
+    },
+    {
+      "v": 1,
+      "id": 45,
+      "t": "nav_state",
+      "p": {
+        "act": false,
+        "sim": false,
+        "ts_ms": 1733200180010
+      }
+    },
+    {
+      "v": 1,
+      "id": 46,
+      "t": "veh_state",
+      "p": {
+        "trk": "DASHBOARD_TRACKING_REAL_GPS",
+        "stat": "ACTIVE",
+        "src": "REAL_GPS",
+        "perm": true,
+        "gps": true,
+        "vld": true,
+        "frsh": true,
+        "mov": true,
+        "nav": false,
+        "lat": 12.9740,
+        "lon": 77.6010,
+        "spd_mps": 8.5,
+        "spd_kmh": 30.6,
+        "acc_mps2": -0.2,
+        "brg": 84.0,
+        "hacc_m": 4.0,
+        "fix_ms": 1733200180500,
+        "age_ms": 50,
+        "ts_ms": 1733200180550
+      }
+    }
+  ],
+  "expected_receiver_outcomes": [
+    "Show rerouting indicator on id=40, discard any pending rev=1 chunks on rev=2 route_meta, and render new route.",
+    "Erase route polyline immediately on id=44 (route_clear) and hide turn card on id=45.",
+    "Continue live vehicle marker tracking in real GPS standalone mode on id=46."
+  ]
+}

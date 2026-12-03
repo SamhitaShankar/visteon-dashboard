@@ -1,0 +1,62 @@
+{
+  "scenario": "route_geometry_transfer_and_verification",
+  "description": "Complete polyline6 route transfer via route_meta -> route_chunk -> route_end with verified SHA-256 checksum.",
+  "frames": [
+    {
+      "v": 1,
+      "id": 30,
+      "t": "route_meta",
+      "p": {
+        "sid": "nav-1733200050000-2",
+        "rid": "route-rev1",
+        "rev": 1,
+        "enc": "polyline6",
+        "prec": 6,
+        "bytes": 28,
+        "chunks": 1,
+        "chunk_bytes": 450,
+        "sha256": "f70a392506d7f2928ae6a58cd6bc13e5643f5a28666b2edb3b64b82ead66f3ac",
+        "dist_m": 2400.0,
+        "dur_s": 180.0,
+        "olat": 12.9716,
+        "olon": 77.59456,
+        "dlat": 12.9756,
+        "dlon": 77.6066,
+        "dst": "MG Road Metro",
+        "sim": false,
+        "ts_ms": 1733200050000
+      }
+    },
+    {
+      "v": 1,
+      "id": 31,
+      "t": "route_chunk",
+      "p": {
+        "sid": "nav-1733200050000-2",
+        "rid": "route-rev1",
+        "rev": 1,
+        "seq": 0,
+        "tot": 1,
+        "d": "cWV7ZWlBfmN8fHFDX2liRV9pYkVfc2VLX3NlSw=="
+      }
+    },
+    {
+      "v": 1,
+      "id": 32,
+      "t": "route_end",
+      "p": {
+        "sid": "nav-1733200050000-2",
+        "rid": "route-rev1",
+        "rev": 1,
+        "status": "COMPLETE",
+        "chunks_sent": 1,
+        "ts_ms": 1733200050040
+      }
+    }
+  ],
+  "expected_receiver_outcomes": [
+    "Reassemble chunk seq=0 (28 bytes), confirm SHA-256 == f70a392506d7f2928ae6a58cd6bc13e5643f5a28666b2edb3b64b82ead66f3ac.",
+    "Decode polyline6 string 'qe{eiA~c||qC_ibE_ibE_seK_seK' with 1e-6 precision into MapLibre coordinates [lon, lat].",
+    "Commit route ('nav-1733200050000-2', 'route-rev1', rev=1) on route_end COMPLETE."
+  ]
+}

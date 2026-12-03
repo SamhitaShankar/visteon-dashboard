@@ -36,6 +36,7 @@ interface VisteonDashboardTransport {
     val transportType: VisteonTransportType
     val isReady: Boolean
     fun maxArtworkRawChunkBytes(): Int
+    fun maxRouteRawChunkBytes(): Int
     fun init(context: Context, callbacks: VisteonTransportCallbacks)
     fun refreshEnvironmentStatus()
     fun onBluetoothAdapterStateChanged(state: Int)
@@ -43,6 +44,8 @@ interface VisteonDashboardTransport {
     fun sendMediaStateFrame(messageId: Int, jsonBytes: ByteArray): Boolean
     fun sendNotificationFrame(messageId: Int, jsonBytes: ByteArray): Boolean
     fun sendArtworkFrame(messageId: Int, jsonBytes: ByteArray, onComplete: (Boolean) -> Unit): Boolean
+    fun sendRouteFrame(messageId: Int, jsonBytes: ByteArray, onComplete: (Boolean) -> Unit): Boolean
+    fun sendDeviceInfoFrame(messageId: Int, jsonBytes: ByteArray): Boolean = false
     fun sendCommandResultFrame(messageId: Int, resultJsonBytes: ByteArray, requestId: Int): Boolean
     fun disconnect(manual: Boolean)
     fun release()

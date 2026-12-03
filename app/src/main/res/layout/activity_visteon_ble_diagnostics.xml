@@ -276,6 +276,350 @@
                             android:textColor="@color/white"
                             android:textSize="12sp" />
                     </LinearLayout>
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="10dp"
+                        android:text="Route Geometry Transfer &amp; Sync"
+                        android:textColor="@color/visteon_text_primary"
+                        android:textSize="12sp"
+                        android:textStyle="bold" />
+
+                    <TextView
+                        android:id="@+id/tvNavRouteTransferStatus"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="4dp"
+                        android:background="@color/visteon_surface_subtle"
+                        android:fontFamily="monospace"
+                        android:padding="8dp"
+                        android:text="Route Sync: No active route"
+                        android:textColor="@color/visteon_text_primary"
+                        android:textSize="11sp" />
+
+                    <Button
+                        android:id="@+id/btnNavDiagVerifyRouteLoop"
+                        style="@style/Widget.MaterialComponents.Button.OutlinedButton"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="6dp"
+                        android:minHeight="44dp"
+                        android:text="Verify Route Loopback (RFCOMM / BLE)"
+                        android:textAllCaps="false"
+                        android:textColor="@color/visteon_accent_purple"
+                        android:textSize="12sp"
+                        app:strokeColor="@color/visteon_accent_purple" />
+
+                    <View
+                        android:layout_width="match_parent"
+                        android:layout_height="1dp"
+                        android:layout_marginTop="10dp"
+                        android:layout_marginBottom="10dp"
+                        android:background="@color/visteon_border_subtle" />
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="Vehicle Telemetry &amp; Speed Simulation"
+                        android:textColor="@color/visteon_text_primary"
+                        android:textSize="13sp"
+                        android:textStyle="bold" />
+
+                    <androidx.appcompat.widget.SwitchCompat
+                        android:id="@+id/switchDevDashboardTracking"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="4dp"
+                        android:text="Dashboard GPS Tracking Without Route"
+                        android:textColor="@color/visteon_text_secondary"
+                        android:textSize="12sp" />
+
+                    <TextView
+                        android:id="@+id/tvNavVehicleTelemetryStatus"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="4dp"
+                        android:background="@color/visteon_surface_elevated"
+                        android:fontFamily="monospace"
+                        android:padding="8dp"
+                        android:text="Source: NONE | Status: UNAVAILABLE"
+                        android:textColor="@color/visteon_text_secondary"
+                        android:textSize="11sp" />
+
+                    <TextView
+                        android:id="@+id/tvNavSimTargetLabel"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="8dp"
+                        android:text="Simulator Phase: IDLE | Target: 0 km/h"
+                        android:textColor="@color/visteon_text_secondary"
+                        android:textSize="12sp" />
+
+                    <SeekBar
+                        android:id="@+id/seekNavSimTargetSpeed"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="2dp"
+                        android:max="120"
+                        android:progress="50" />
+
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="4dp"
+                        android:orientation="horizontal">
+
+                        <Button
+                            android:id="@+id/btnNavSimAuto"
+                            style="@style/Widget.MaterialComponents.Button.OutlinedButton"
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_weight="1"
+                            android:minHeight="40dp"
+                            android:text="Auto"
+                            android:textAllCaps="false"
+                            android:textColor="@color/visteon_nav_blue"
+                            android:textSize="11sp"
+                            app:strokeColor="@color/visteon_nav_blue" />
+
+                        <Button
+                            android:id="@+id/btnNavSimAccel"
+                            style="@style/Widget.MaterialComponents.Button.OutlinedButton"
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_marginStart="4dp"
+                            android:layout_weight="1"
+                            android:minHeight="40dp"
+                            android:text="Accel"
+                            android:textAllCaps="false"
+                            android:textColor="@color/visteon_status_green"
+                            android:textSize="11sp"
+                            app:strokeColor="@color/visteon_status_green" />
+
+                        <Button
+                            android:id="@+id/btnNavSimBrake"
+                            style="@style/Widget.MaterialComponents.Button.OutlinedButton"
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_marginStart="4dp"
+                            android:layout_weight="1"
+                            android:minHeight="40dp"
+                            android:text="Brake"
+                            android:textAllCaps="false"
+                            android:textColor="@color/visteon_status_amber"
+                            android:textSize="11sp"
+                            app:strokeColor="@color/visteon_status_amber" />
+                    </LinearLayout>
+
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="4dp"
+                        android:orientation="horizontal">
+
+                        <Button
+                            android:id="@+id/btnNavSimCruise"
+                            style="@style/Widget.MaterialComponents.Button.OutlinedButton"
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_weight="1"
+                            android:minHeight="40dp"
+                            android:text="Cruise"
+                            android:textAllCaps="false"
+                            android:textColor="@color/visteon_text_primary"
+                            android:textSize="11sp"
+                            app:strokeColor="@color/visteon_text_secondary" />
+
+                        <Button
+                            android:id="@+id/btnNavSimStop"
+                            style="@style/Widget.MaterialComponents.Button.OutlinedButton"
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_marginStart="4dp"
+                            android:layout_weight="1"
+                            android:minHeight="40dp"
+                            android:text="Stop"
+                            android:textAllCaps="false"
+                            android:textColor="@color/visteon_status_amber"
+                            android:textSize="11sp"
+                            app:strokeColor="@color/visteon_status_amber" />
+
+                        <Button
+                            android:id="@+id/btnNavSimReset"
+                            style="@style/Widget.MaterialComponents.Button.OutlinedButton"
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_marginStart="4dp"
+                            android:layout_weight="1"
+                            android:minHeight="40dp"
+                            android:text="Reset"
+                            android:textAllCaps="false"
+                            android:textColor="@color/visteon_text_secondary"
+                            android:textSize="11sp"
+                            app:strokeColor="@color/visteon_text_secondary" />
+                    </LinearLayout>
+
+                    <TextView
+                        android:id="@+id/tvNavSimSpeedLimitLabel"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="8dp"
+                        android:text="Simulated Speed Limit: 60 km/h (SIMULATED)"
+                        android:textColor="@color/visteon_text_secondary"
+                        android:textSize="12sp" />
+
+                    <SeekBar
+                        android:id="@+id/seekNavSimSpeedLimit"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="2dp"
+                        android:max="120"
+                        android:progress="60" />
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="4dp"
+                        android:text="Driving Event Scenarios (Developer Demo)"
+                        android:textColor="@color/visteon_text_secondary"
+                        android:textSize="11sp"
+                        android:textStyle="bold" />
+
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="4dp"
+                        android:orientation="horizontal">
+
+                        <Button
+                            android:id="@+id/btnNavSimOverspeed"
+                            style="@style/Widget.MaterialComponents.Button.OutlinedButton"
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_weight="1"
+                            android:minHeight="40dp"
+                            android:text="Overspeed"
+                            android:textAllCaps="false"
+                            android:textColor="@color/visteon_danger_red"
+                            android:textSize="10sp"
+                            app:strokeColor="@color/visteon_danger_red" />
+
+                        <Button
+                            android:id="@+id/btnNavSimHarshBrake"
+                            style="@style/Widget.MaterialComponents.Button.OutlinedButton"
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_marginStart="4dp"
+                            android:layout_weight="1"
+                            android:minHeight="40dp"
+                            android:text="Harsh Brake"
+                            android:textAllCaps="false"
+                            android:textColor="@color/visteon_status_amber"
+                            android:textSize="10sp"
+                            app:strokeColor="@color/visteon_status_amber" />
+
+                        <Button
+                            android:id="@+id/btnNavSimHarshAccel"
+                            style="@style/Widget.MaterialComponents.Button.OutlinedButton"
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_marginStart="4dp"
+                            android:layout_weight="1"
+                            android:minHeight="40dp"
+                            android:text="Harsh Accel"
+                            android:textAllCaps="false"
+                            android:textColor="@color/visteon_nav_blue"
+                            android:textSize="10sp"
+                            app:strokeColor="@color/visteon_nav_blue" />
+                    </LinearLayout>
+
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="4dp"
+                        android:orientation="horizontal">
+
+                        <Button
+                            android:id="@+id/btnNavSimStopGo"
+                            style="@style/Widget.MaterialComponents.Button.OutlinedButton"
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_weight="1"
+                            android:minHeight="40dp"
+                            android:text="Stop &amp; Go"
+                            android:textAllCaps="false"
+                            android:textColor="@color/visteon_text_primary"
+                            android:textSize="10sp"
+                            app:strokeColor="@color/visteon_text_secondary" />
+
+                        <Button
+                            android:id="@+id/btnNavSimGpsLoss"
+                            style="@style/Widget.MaterialComponents.Button.OutlinedButton"
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_marginStart="4dp"
+                            android:layout_weight="1"
+                            android:minHeight="40dp"
+                            android:text="GPS Loss"
+                            android:textAllCaps="false"
+                            android:textColor="@color/visteon_status_amber"
+                            android:textSize="10sp"
+                            app:strokeColor="@color/visteon_status_amber" />
+
+                        <Button
+                            android:id="@+id/btnNavSimNormal"
+                            style="@style/Widget.MaterialComponents.Button.OutlinedButton"
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_marginStart="4dp"
+                            android:layout_weight="1"
+                            android:minHeight="40dp"
+                            android:text="Normal"
+                            android:textAllCaps="false"
+                            android:textColor="@color/visteon_status_green"
+                            android:textSize="10sp"
+                            app:strokeColor="@color/visteon_status_green" />
+                    </LinearLayout>
+
+                    <Button
+                        android:id="@+id/btnNavSimResetScenarios"
+                        style="@style/Widget.MaterialComponents.Button.OutlinedButton"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="4dp"
+                        android:minHeight="40dp"
+                        android:text="Reset All Driving Scenarios"
+                        android:textAllCaps="false"
+                        android:textColor="@color/visteon_text_secondary"
+                        android:textSize="11sp"
+                        app:strokeColor="@color/visteon_text_secondary" />
+
+                    <Button
+                        android:id="@+id/btnNavDiagVerifyVehicleLoop"
+                        style="@style/Widget.MaterialComponents.Button.OutlinedButton"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="6dp"
+                        android:minHeight="44dp"
+                        android:text="Verify Vehicle Telemetry Loopback"
+                        android:textAllCaps="false"
+                        android:textColor="@color/visteon_accent_purple"
+                        android:textSize="12sp"
+                        app:strokeColor="@color/visteon_accent_purple" />
+
+                    <TextView
+                        android:id="@+id/tvNavVehicleJsonPreview"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="6dp"
+                        android:background="@color/visteon_surface_elevated"
+                        android:fontFamily="monospace"
+                        android:maxLines="4"
+                        android:padding="6dp"
+                        android:text="veh_state JSON: (none)"
+                        android:textColor="@color/visteon_text_secondary"
+                        android:textSize="10sp" />
                 </LinearLayout>
             </androidx.cardview.widget.CardView>
 
@@ -664,6 +1008,43 @@
                     android:text="Run RFCOMM Framing Test"
                     android:textColor="#FFFFFF"
                     android:textSize="12sp" />
+
+                <Button
+                    android:id="@+id/btnRunFullIntegrationVerify"
+                    style="@style/Widget.MaterialComponents.Button.OutlinedButton"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="4dp"
+                    android:minHeight="44dp"
+                    android:text="Run Full Integration Verify (All Subsystems)"
+                    android:textAllCaps="false"
+                    android:textColor="@color/visteon_accent_purple"
+                    android:textSize="12sp"
+                    app:strokeColor="@color/visteon_accent_purple" />
+
+                <TextView
+                    android:id="@+id/tvTransportStatsSummary"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="6dp"
+                    android:background="#FFFFFF"
+                    android:fontFamily="monospace"
+                    android:padding="6dp"
+                    android:text="Stats: TX=0 RX=0 | Q=0 Drop=0 Err=0 Reconn=0 | PingRTT=--"
+                    android:textColor="#374151"
+                    android:textSize="10sp" />
+
+                <TextView
+                    android:id="@+id/tvFullIntegrationSummary"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="4dp"
+                    android:background="#FFFFFF"
+                    android:fontFamily="monospace"
+                    android:padding="6dp"
+                    android:text="Full Integration Verify: not run"
+                    android:textColor="#374151"
+                    android:textSize="10sp" />
 
                 <!-- Structured Protocol Verification Section -->
                 <LinearLayout

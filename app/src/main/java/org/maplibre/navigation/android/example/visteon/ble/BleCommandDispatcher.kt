@@ -11,6 +11,10 @@ import org.maplibre.navigation.android.example.visteon.model.VisteonNavigationSt
 interface NavigationCommandHandler {
     fun currentNavigationState(): VisteonNavigationState
     fun onGetNavRequested(state: VisteonNavigationState) {}
+    fun onGetRouteRequested(): Boolean = false
+    fun onGetVehicleRequested(): Boolean = false
+    fun onGetCapabilitiesRequested(): BleDeviceInfoPayload? = null
+    fun onGetSyncRequested(): Boolean = false
     fun setMuted(muted: Boolean): NavCommandExecutionResult
     fun stopNavigation(): NavCommandExecutionResult
 }
@@ -103,16 +107,51 @@ class BleCommandDispatcher(
         return when (cmdName) {
             BleCommandName.PING -> {
                 val navState = navHandler.currentNavigationState()
+                val echoT0 = args["t0"] ?: args["ts_ms"]
                 BleCommandResultPayload(
                     requestId = reqId,
                     command = cmdName,
                     ok = true,
                     code = BleStatusCode.OK,
                     message = "pong",
-                    data = mapOf(
-                        "proto_v" to VisteonBleConstants.PROTOCOL_VERSION.toString(),
-                        "nav_active" to navState.isNavigating.toString()
-                    )
+                    data = buildMap {
+                        put("proto_v", VisteonBleConstants.PROTOCOL_VERSION.toString())
+                        put("nav_active", navState.isNavigating.toString())
+                        put("host_ts_ms", System.currentTimeMillis().toString())
+                        if (!echoT0.isNullOrBlank()) put("echo_t0", echoT0)
+                    }
+                )
+            }
+
+            BleCommandName.GET_CAPABILITIES -> {
+                val info = navHandler.onGetCapabilitiesRequested()
+                BleCommandResultPayload(
+                    requestId = reqId,
+                    command = cmdName,
+                    ok = info != null,
+                    code = if (info != null) BleStatusCode.OK else BleStatusCode.INVALID_STATE,
+                    message = if (info != null) "Device capabilities and availability synchronized" else "Capabilities unavailable",
+                    deviceInfo = info,
+                    data = buildMap {
+                        put("proto_v", VisteonBleConstants.PROTOCOL_VERSION.toString())
+                        info?.activeTransport?.let { put("tx", it) }
+                        info?.availability?.let { av ->
+                            put("perm_loc", av.hasLocationPermission.toString())
+                            put("perm_notif", av.hasNotificationAccess.toString())
+                            put("gps_avail", av.isGpsAvailable.toString())
+                        }
+                    }
+                )
+            }
+
+            BleCommandName.GET_SYNC -> {
+                val synced = navHandler.onGetSyncRequested()
+                BleCommandResultPayload(
+                    requestId = reqId,
+                    command = cmdName,
+                    ok = synced,
+                    code = if (synced) BleStatusCode.OK else BleStatusCode.INVALID_STATE,
+                    message = if (synced) "Full state synchronization triggered" else "No active transport session"
                 )
             }
 
@@ -126,6 +165,38 @@ class BleCommandDispatcher(
                     code = BleStatusCode.OK,
                     message = if (navState.isNavigating) "Active navigation snapshot" else "Navigation idle",
                     navState = BleProtocolCodec.toNavTelemetryPayload(navState)
+                )
+            }
+
+            BleCommandName.GET_ROUTE -> {
+                val navState = navHandler.currentNavigationState()
+                val triggered = navHandler.onGetRouteRequested()
+                BleCommandResultPayload(
+                    requestId = reqId,
+                    command = cmdName,
+                    ok = triggered || !navState.isNavigating,
+                    code = BleStatusCode.OK,
+                    message = when {
+                        triggered -> "Route synchronization started"
+                        !navState.isNavigating -> "No active route"
+                        else -> "Route geometry unavailable"
+                    },
+                    data = buildMap {
+                        navState.sessionId?.let { put("sid", it) }
+                        navState.routeId?.let { put("rid", it) }
+                        if (navState.routeRevision > 0) put("rev", navState.routeRevision.toString())
+                    }
+                )
+            }
+
+            BleCommandName.GET_VEHICLE -> {
+                val pushed = navHandler.onGetVehicleRequested()
+                BleCommandResultPayload(
+                    requestId = reqId,
+                    command = cmdName,
+                    ok = true,
+                    code = BleStatusCode.OK,
+                    message = if (pushed) "Vehicle telemetry synchronized" else "Vehicle telemetry snapshot cached"
                 )
             }
 

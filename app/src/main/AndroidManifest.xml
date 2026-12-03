@@ -60,7 +60,7 @@
         <service
             android:name=".visteon.ble.VisteonBleService"
             android:exported="false"
-            android:foregroundServiceType="connectedDevice" />
+            android:foregroundServiceType="connectedDevice|location" />
         <service
             android:name=".visteon.media.VisteonNotificationListenerService"
             android:exported="true"

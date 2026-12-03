@@ -325,3 +325,433 @@ Synchronizes active non-expired notification/call state immediately upon RFCOMM/
   - Pre-existing notifications are **not** replayed when `NotificationListenerService` connects; expired or locally dismissed items are **not** re-sent after Bluetooth reconnection.
   - Dashboard dismissal removes only Visteon/Bluetooth state and never cancels the original Android notification.
 - **Sound & Call Controls:** Phone notification sounds are preserved natively (`ORIGINAL_APP_SOUND` default; `SILENT_DASHBOARD` disables any Visteon sound without changing Android DND/channels/global volume). Call control commands (`CALL_ANSWER`, `CALL_DECLINE`, `CALL_END`) remain reserved for Day 5B (`UNSUPPORTED_COMMAND`).
+
+---
+
+## 8. Day 6C.1 Complete Route Geometry & Lifecycle Synchronization
+
+### 8.1 Additive `nav_state` Identity & Route Progress Fields
+
+`nav_state` preserves all existing fields and adds optional identity/progress fields for completed vs. remaining route rendering on the Raspberry Pi MapLibre map:
+
+| Key | JSON Type | Unit / Value | Notes |
+|---|---|---|---|
+| `sid` | `string \| null` | session ID | Unique navigation session identifier |
+| `rid` | `string \| null` | route ID | 16-char SHA-256 prefix of authoritative UTF-8 `polyline6` geometry |
+| `rev` | `integer \| null` | counter `>= 1` | Increments on every reroute geometry change |
+| `rtot_m` | `number \| null` | **meters** | Total route distance from authoritative `DirectionsRoute.distance` |
+| `rtrav_m` | `number \| null` | **meters** | Distance traveled along current route (`RouteProgress.distanceTraveled`) |
+| `rprog` | `number \| null` | fraction `0.0..1.0` | Clamped traveled fraction (`RouteProgress.fractionTraveled`) |
+
+### 8.2 Route Geometry Transfer Sequence (`route_meta`, `route_chunk`, `route_end`, `route_clear`)
+
+- **Source & Encoding:** Extracted directly from MapLibre/Valhalla `DirectionsRoute.geometry` using Google Encoded Polyline Algorithm at **precision 6 (`enc: "polyline6"`, `prec: 6`)** (no synthetic routes or re-calculation on Phone or RPi).
+- **Queue Priority:** `CONTROL > TELEMETRY > NOTIFICATION > MEDIA > ROUTE > ARTWORK` inside `RfcommWriteQueue` (and `CONTROL > TELEMETRY > NOTIFICATION > ROUTE > ARTWORK` inside `BleGattOperationQueue`). Paced 1 chunk at a time so urgent commands, turn telemetry, and call alerts are never blocked.
+- **Bounds:** `MAX_ROUTE_GEOMETRY_BYTES = 524,288 B` (`512 KB`); raw UTF-8 slice per chunk is **`2048 B`** over Classic RFCOMM (`<= 4096 B` frame limit) and **`450 B`** over BLE GATT (`<= 1024 B` message limit, MTU 23/247 safe), Base64-encoded in `route_chunk.p.d`.
+
+#### Outgoing `route_meta` Fixture (`"t": "route_meta"`)
+```json
+{
+  "v": 1,
+  "id": 101,
+  "t": "route_meta",
+  "p": {
+    "sid": "nav-1733160000000-1",
+    "rid": "9c4e1a2b7f0d8831",
+    "rev": 1,
+    "enc": "polyline6",
+    "prec": 6,
+    "bytes": 6240,
+    "chunks": 4,
+    "chunk_bytes": 2048,
+    "sha256": "9c4e1a2b7f0d88315544aabbccddeeff00112233445566778899aabbccddeeff",
+    "dist_m": 12450.0,
+    "dur_s": 960.0,
+    "olat": 12.971600,
+    "olon": 77.594563,
+    "dlat": 13.082680,
+    "dlon": 80.270718,
+    "dst": "Chennai Central",
+    "sim": true,
+    "ts_ms": 1733160000000
+  }
+}
+```
+
+#### Outgoing `route_chunk` Fixture (`"t": "route_chunk"`)
+```json
+{
+  "v": 1,
+  "id": 102,
+  "t": "route_chunk",
+  "p": {
+    "sid": "nav-1733160000000-1",
+    "rid": "9c4e1a2b7f0d8831",
+    "rev": 1,
+    "seq": 0,
+    "tot": 4,
+    "d": "cWV7ZWlBfmN8fHFD"
+  }
+}
+```
+
+#### Outgoing `route_end` Fixture (`"t": "route_end"`)
+```json
+{
+  "v": 1,
+  "id": 106,
+  "t": "route_end",
+  "p": {
+    "sid": "nav-1733160000000-1",
+    "rid": "9c4e1a2b7f0d8831",
+    "rev": 1,
+    "status": "COMPLETE",
+    "chunks_sent": 4,
+    "ts_ms": 1733160001250
+  }
+}
+```
+Terminal `status` values: `"COMPLETE"`, `"CANCELED"`, `"SUPERSEDED"`, `"CLEARED"`, `"ERROR"`.
+
+#### Outgoing `route_clear` Fixture (`"t": "route_clear"`)
+```json
+{
+  "v": 1,
+  "id": 107,
+  "t": "route_clear",
+  "p": {
+    "sid": "nav-1733160000000-1",
+    "reason": "NAV_ENDED_OR_CANCELED",
+    "ts_ms": 1733160500000
+  }
+}
+```
+
+#### On-Demand `GET_ROUTE` Command (`"t": "cmd"`)
+RPi can request re-synchronization at any time with `{"cmd": "GET_ROUTE", "args": {}}`. Android returns `cmd_res` (`data` with `sid`, `rid`, `rev`) and restarts route geometry transfer if navigating.
+
+### 8.3 Receiver (Raspberry Pi Dashboard) Requirements
+
+1. **Assemble & Verify Integrity:** Buffer `route_chunk` slices matching the active `(sid, rid, rev)`. Base64-decode in `seq` order, verify total byte length equals `bytes` and SHA-256 equals `sha256`, then decode `polyline6` (`1e-6` degrees) only when `route_end.status == "COMPLETE"`.
+2. **Stale / Duplicate / Superseded Rejection:** Discard any `route_meta` with `rev` lower than the latest committed revision for `sid`, any chunks whose `(sid, rid, rev)` does not match the active assembly, and any incomplete assembly superseded by a newer `route_meta` or `route_end` (`"CANCELED"` / `"SUPERSEDED"`).
+3. **Resumption & Clearing:** Resuming navigation on Android from Home keeps `(sid, rid, rev)` unchanged without regenerating or retransmitting the route. When `route_clear` arrives or `nav_state.act == false`, clear the rendered route immediately so obsolete routes cannot persist or be restored by delayed frames.
+4. **Completed vs. Remaining Visualization:** Split the decoded polyline at the nearest point to live `(lat, lon)` using `(rtrav_m, rdist_m, rprog)` from `nav_state` whenever `nav_state.sid/rid/rev` match the committed route.
+
+---
+
+## 9. Day 6C.2 & 6C.3 Vehicle Telemetry & Variable-Speed Simulation Extension (Additive `v: 1`)
+
+All Classic RFCOMM and BLE GATT transports now stream continuous, synchronized vehicle location, speed, and longitudinal acceleration telemetry alongside navigation and simulation.
+
+### 9.1 Telemetry Architecture, Sampling & Queue Behavior
+
+- **Unified Authoritative State (`VehicleTelemetryState`):** Single processor (`VehicleDynamicsProcessor`) fuses real GPS fixes during navigation (via MapLibre `RouteProgress`), real GPS fixes outside navigation during an authorized dashboard session (`VisteonLocationTracker`), and time-integrated `VariableSpeedRouteSimulator` fixes during simulated guidance.
+- **Foreground Compliance:** `VisteonBleService` declares `foregroundServiceType="connectedDevice|location"` (activating the `location` foreground service capability on Android 14+ only when `ACCESS_FINE_LOCATION` or `ACCESS_COARSE_LOCATION` is granted; no `ACCESS_BACKGROUND_LOCATION` requested).
+- **Dashboard Tracking Outside Navigation:** Continues updating `veh_state` while switching Android screens, minimizing the app, or locking the phone as long as the foreground service is active, dashboard tracking is enabled, permission is granted, and GPS is available.
+- **4 Hz Coalesced Streaming & Queue Priority:** Telemetry transmits at ~`250 ms` (~4 Hz) using `Priority.TELEMETRY` (`CONTROL > TELEMETRY > NOTIFICATION > ROUTE > ARTWORK`), coalescing queued telemetry frames so stale samples never accumulate. During active navigation with a valid/fresh fix, `nav_state` carries the fused vehicle fields so `veh_state` and `nav_state` do not overwrite each other in the coalescing telemetry slot. Outside navigation or when location status is `UNAVAILABLE`, `STALE`, or `NO_PERMISSION`, standalone `veh_state` messages are pushed.
+- **Acceleration Methodology & Limitations:** Signed longitudinal acceleration (`acc_mps2`, `m/s²`) is derived strictly from horizontal GPS speed changes over monotonic elapsed time (`dt >= 200 ms`, `dt <= 5000 ms`, EMA smoothed, spike-clamped to `[-12.0, +12.0] m/s²`, with conservative Haversine distance fallback only when GPS `Location.speed` is absent). Phone IMU / raw accelerometer axes are never used because phone orientation inside a vehicle is arbitrary. Consequently, acceleration lags instantaneous pedal input slightly (smoothed over ~250–750 ms) and reads `0.0` during stationary GPS drift (`speed < 0.35 m/s` snapped stationary; movement latched at `>= 0.50 m/s`).
+
+### 9.2 Additive Fields on `"nav_state"`
+
+Backward-compatible additive fields included inside `"p"` of `nav_state` alongside Day 3 / Day 6C.1 fields:
+
+| Key | Type | Unit / Values | Description |
+|---|---|---|---|
+| `spd_mps` | `float?` | `m/s` | Filtered vehicle horizontal speed |
+| `acc_mps2` | `float?` | `m/s²` | Signed longitudinal acceleration (`+` accelerating, `-` braking) |
+| `hacc_m` | `float?` | `m` | Horizontal GPS accuracy radius (meters) |
+| `src` | `string?` | `REAL_GPS` / `SIMULATED` / `NONE` | Active location source |
+| `mov` | `boolean?` | `bool` | Stationary drift-filtered moving flag |
+| `loc_stat` | `string?` | `ACTIVE` / `STALE` / `UNAVAILABLE` / `NO_PERMISSION` | Current location health |
+| `fix_ms` | `long?` | epoch ms | Original location fix timestamp |
+
+### 9.3 Dedicated Vehicle Message (`"t": "veh_state"`) & `"GET_VEHICLE"` Command
+
+| Key | Type | Unit / Description |
+|---|---|---|
+| `trk` | `string` | Tracking mode: `IDLE`, `NAVIGATING_REAL_GPS`, `NAVIGATING_SIMULATED`, `DASHBOARD_TRACKING_REAL_GPS` |
+| `stat` | `string` | Status: `ACTIVE`, `STALE`, `UNAVAILABLE`, `NO_PERMISSION` |
+| `src` | `string` | Source: `REAL_GPS`, `SIMULATED`, `NONE` |
+| `perm` | `boolean` | Runtime Android location permission granted |
+| `gps` | `boolean` | Android location/GPS provider currently available |
+| `vld` | `boolean` | Coordinates passed finite/range/accuracy checks (including valid `(0.0, lon)` / `(lat, 0.0)`) |
+| `frsh` | `boolean` | True when monotonic fix age `<= 5000 ms` |
+| `mov` | `boolean?` | Moving state after stationary drift suppression |
+| `nav` | `boolean` | Whether turn-by-turn navigation is active |
+| `sid`, `rid`, `rev` | `string?/int?` | Active session/route identity when navigating |
+| `rtot_m`, `rtrav_m`, `rdist_m`, `rprog` | `double?/float?` | Route progress snapshot when navigating |
+| `lat`, `lon` | `double?` | WGS84 coordinates (null if invalid/unavailable) |
+| `spd_mps`, `spd_kmh` | `float?` | Instantaneous speed (`m/s` and `km/h`) |
+| `acc_mps2` | `float?` | Signed longitudinal acceleration (`m/s²`) |
+| `brg` | `float?` | Bearing degrees (`0..360`) |
+| `hacc_m`, `sacc_mps`, `bacc_deg` | `float?` | Provider horizontal, speed, and bearing accuracies |
+| `fix_ms` | `long?` | Fix UTC timestamp (ms) |
+| `age_ms` | `long?` | Monotonic elapsed age at emission (ms) |
+| `ts_ms` | `long` | Emission UTC timestamp (ms) |
+
+**On-Demand Command:** `{"cmd": "GET_VEHICLE", "args": {}}` returns `cmd_res` (`status: "OK"`, `data` containing `trk`, `stat`, `src`) and immediately pushes a fresh `veh_state` snapshot.
+
+### 9.4 Representative JSON Fixtures (All 8 Lifecycle Scenarios)
+
+#### Fixture 1 — Real Tracking Without Navigation (`"t": "veh_state"`)
+```json
+{
+  "v": 1,
+  "id": 201,
+  "t": "veh_state",
+  "p": {
+    "trk": "DASHBOARD_TRACKING_REAL_GPS",
+    "stat": "ACTIVE",
+    "src": "REAL_GPS",
+    "perm": true,
+    "gps": true,
+    "vld": true,
+    "frsh": true,
+    "mov": true,
+    "nav": false,
+    "lat": 37.774929,
+    "lon": -122.419416,
+    "spd_mps": 11.4,
+    "spd_kmh": 41.04,
+    "acc_mps2": 0.42,
+    "brg": 88.5,
+    "hacc_m": 4.2,
+    "fix_ms": 1733200001000,
+    "age_ms": 120,
+    "ts_ms": 1733200001120
+  }
+}
+```
+
+#### Fixture 2 — Active Navigation With Fused Vehicle Telemetry (`"t": "nav_state"`)
+```json
+{
+  "v": 1,
+  "id": 202,
+  "t": "nav_state",
+  "p": {
+    "act": true,
+    "sim": false,
+    "sid": "nav-1733200050000-2",
+    "rid": "route-rev1",
+    "rev": 1,
+    "dst": "Market St & 5th",
+    "mt": "turn",
+    "mm": "right",
+    "rd": "Market St",
+    "ins": "Turn right onto Market St",
+    "rtot_m": 2450.0,
+    "rtrav_m": 612.5,
+    "rprog": 0.25,
+    "rdist_m": 1837.5,
+    "rdur_s": 195.0,
+    "lat": 37.78124,
+    "lon": -122.40631,
+    "brg": 45.0,
+    "spd_kmh": 48.6,
+    "spd_mps": 13.5,
+    "acc_mps2": 0.15,
+    "hacc_m": 3.8,
+    "src": "REAL_GPS",
+    "mov": true,
+    "loc_stat": "ACTIVE",
+    "fix_ms": 1733200080000,
+    "ts_ms": 1733200080040
+  }
+}
+```
+
+#### Fixture 3 — Simulated Acceleration (`"t": "nav_state"`)
+```json
+{
+  "v": 1,
+  "id": 203,
+  "t": "nav_state",
+  "p": {
+    "act": true,
+    "sim": true,
+    "sid": "nav-1733200100000-3",
+    "rid": "route-rev1",
+    "rev": 1,
+    "rtot_m": 3200.0,
+    "rtrav_m": 95.0,
+    "rprog": 0.0297,
+    "rdist_m": 3105.0,
+    "lat": 37.7751,
+    "lon": -122.4188,
+    "brg": 90.0,
+    "spd_kmh": 28.8,
+    "spd_mps": 8.0,
+    "acc_mps2": 2.4,
+    "hacc_m": 3.0,
+    "src": "SIMULATED",
+    "mov": true,
+    "loc_stat": "ACTIVE",
+    "fix_ms": 1733200105000,
+    "ts_ms": 1733200105010
+  }
+}
+```
+
+#### Fixture 4 — Simulated Braking (`"t": "nav_state"`)
+```json
+{
+  "v": 1,
+  "id": 204,
+  "t": "nav_state",
+  "p": {
+    "act": true,
+    "sim": true,
+    "sid": "nav-1733200100000-3",
+    "rid": "route-rev1",
+    "rev": 1,
+    "rtot_m": 3200.0,
+    "rtrav_m": 1540.0,
+    "rprog": 0.48125,
+    "rdist_m": 1660.0,
+    "lat": 37.7789,
+    "lon": -122.4041,
+    "brg": 90.0,
+    "spd_kmh": 18.0,
+    "spd_mps": 5.0,
+    "acc_mps2": -3.1,
+    "hacc_m": 3.0,
+    "src": "SIMULATED",
+    "mov": true,
+    "loc_stat": "ACTIVE",
+    "fix_ms": 1733200160000,
+    "ts_ms": 1733200160010
+  }
+}
+```
+
+#### Fixture 5 — Stationary Vehicle (`"t": "veh_state"`)
+```json
+{
+  "v": 1,
+  "id": 205,
+  "t": "veh_state",
+  "p": {
+    "trk": "DASHBOARD_TRACKING_REAL_GPS",
+    "stat": "ACTIVE",
+    "src": "REAL_GPS",
+    "perm": true,
+    "gps": true,
+    "vld": true,
+    "frsh": true,
+    "mov": false,
+    "nav": false,
+    "lat": 37.7749,
+    "lon": -122.4194,
+    "spd_mps": 0.0,
+    "spd_kmh": 0.0,
+    "acc_mps2": 0.0,
+    "brg": 88.0,
+    "hacc_m": 4.5,
+    "fix_ms": 1733200200000,
+    "age_ms": 90,
+    "ts_ms": 1733200200090
+  }
+}
+```
+
+#### Fixture 6 — GPS Unavailable (`"t": "veh_state"`)
+```json
+{
+  "v": 1,
+  "id": 206,
+  "t": "veh_state",
+  "p": {
+    "trk": "DASHBOARD_TRACKING_REAL_GPS",
+    "stat": "UNAVAILABLE",
+    "src": "NONE",
+    "perm": true,
+    "gps": false,
+    "vld": false,
+    "frsh": false,
+    "nav": false,
+    "ts_ms": 1733200250000
+  }
+}
+```
+
+#### Fixture 7 — Stale Location (`"t": "veh_state"`)
+```json
+{
+  "v": 1,
+  "id": 207,
+  "t": "veh_state",
+  "p": {
+    "trk": "DASHBOARD_TRACKING_REAL_GPS",
+    "stat": "STALE",
+    "src": "REAL_GPS",
+    "perm": true,
+    "gps": true,
+    "vld": true,
+    "frsh": false,
+    "mov": false,
+    "nav": false,
+    "lat": 37.7749,
+    "lon": -122.4194,
+    "spd_mps": 0.0,
+    "spd_kmh": 0.0,
+    "acc_mps2": 0.0,
+    "hacc_m": 6.0,
+    "fix_ms": 1733200290000,
+    "age_ms": 6200,
+    "ts_ms": 1733200296200
+  }
+}
+```
+
+#### Fixture 8 — Navigation Cancelled While Dashboard Tracking Remains Active
+1. Navigation ends and clears active guidance & route (`nav_state` `act: false` + `route_clear`):
+```json
+{
+  "v": 1,
+  "id": 208,
+  "t": "route_clear",
+  "p": {
+    "sid": "nav-1733200050000-2",
+    "reason": "NAV_ENDED_OR_CANCELED",
+    "ts_ms": 1733200310000
+  }
+}
+```
+2. `VisteonLocationTracker` immediately resumes real dashboard-only GPS tracking and emits `veh_state` (`nav: false`, `trk: "DASHBOARD_TRACKING_REAL_GPS"`):
+```json
+{
+  "v": 1,
+  "id": 209,
+  "t": "veh_state",
+  "p": {
+    "trk": "DASHBOARD_TRACKING_REAL_GPS",
+    "stat": "ACTIVE",
+    "src": "REAL_GPS",
+    "perm": true,
+    "gps": true,
+    "vld": true,
+    "frsh": true,
+    "mov": true,
+    "nav": false,
+    "lat": 37.78201,
+    "lon": -122.40512,
+    "spd_mps": 9.2,
+    "spd_kmh": 33.12,
+    "acc_mps2": -0.35,
+    "brg": 44.0,
+    "hacc_m": 4.0,
+    "fix_ms": 1733200310500,
+    "age_ms": 80,
+    "ts_ms": 1733200310580
+  }
+}
+```
+
+---
+
+## 10. Day 6C.4 Consolidated Contract & Fixtures Reference
+
+The complete, unified Raspberry Pi protocol contract (including `"dev_info"` capability & availability exchange sent on initial connection, additive `"man_id"` maneuver transition identity on `"nav_state"`, `"GET_CAPABILITIES"` and `"GET_SYNC"` commands, and receiver state-machine requirements) is maintained in:
+- **[VISTEON_DASHBOARD_INTEGRATION.md](VISTEON_DASHBOARD_INTEGRATION.md)** (authoritative reference for both Classic RFCOMM and BLE GATT)
+- **[protocol-fixtures/](protocol-fixtures/)** (machine-readable validated JSON integration fixtures)

@@ -171,3 +171,30 @@ The Day 4 media protocol reuses the exact same versioned JSON message schema (`m
 - **Queue Priority:** `CONTROL > TELEMETRY > NOTIFICATION > ARTWORK` inside `BleGattOperationQueue`. Call alerts and message notifications preempt bulk artwork chunks without starving command ACKs or navigation telemetry.
 - **Privacy & Lifecycle:** `SENDER_AND_PREVIEW`, `SENDER_ONLY`, or `APP_ONLY` privacy filtering runs **before** serialization. Expired/dismissed notifications are never pushed on reconnect (`notif_state` synchronizes only non-expired alerts), and `CALL_ANSWER`, `CALL_DECLINE`, `CALL_END` remain reserved (`UNSUPPORTED_COMMAND`).
 - See [VISTEON_BLUETOOTH_CLASSIC_PROTOCOL.md](VISTEON_BLUETOOTH_CLASSIC_PROTOCOL.md) Section 7 for full schemas and examples.
+
+---
+
+## 9. Day 6C.1 Complete Route Geometry & Lifecycle Synchronization
+
+- **Message Types:** `"route_meta"`, `"route_chunk"`, `"route_end"`, `"route_clear"`, plus additive `sid`, `rid`, `rev`, `rtot_m`, `rtrav_m`, `rprog` fields on `"nav_state"`, and command `"GET_ROUTE"`.
+- **Fragmentation & MTU:** Every message uses the same `6`-byte BLE binary header (`MAX_MESSAGE_BYTES = 1024 B`, `ATT_PAYLOAD_SIZE = 20 B` at MTU 23, `244 B` at MTU 247). Each `route_chunk` carries up to **`450 B`** raw UTF-8 `polyline6` slice Base64-encoded inside `p.d` (`<= 750 B` JSON envelope, safely under `1024 B` even on MTU 23).
+- **Queue Priority:** `CONTROL > TELEMETRY > NOTIFICATION > ROUTE > ARTWORK` inside `BleGattOperationQueue`. Urgent commands, live telemetry, and incoming calls preempt `ROUTE` packets, and `ARTWORK` is shed ahead of `ROUTE` under queue pressure.
+- **Integrity & Lifecycle:** Uses SHA-256 + byte-length validation, `polyline6` (`prec = 6`), session/revision tracking (`rev` increments on reroute, unchanged on Home resume), explicit `route_clear` on completion/cancellation, and automatic sync on connect/reconnect (`onTransportReady`).
+- See [VISTEON_BLUETOOTH_CLASSIC_PROTOCOL.md](VISTEON_BLUETOOTH_CLASSIC_PROTOCOL.md) Section 8 for full JSON schemas, receiver requirements, and representative fixtures.
+
+---
+
+## 10. Day 6C.2 & 6C.3 Vehicle Telemetry & Variable-Speed Simulation Extension
+
+- **Message Type & Additive Nav Fields:** Adds `"veh_state"` (`BleVehicleTelemetryEnvelope`), additive `spd_mps`, `acc_mps2`, `hacc_m`, `src`, `mov`, `loc_stat`, `fix_ms` on `"nav_state"`, and command `"GET_VEHICLE"` over the exact same `6`-byte BLE binary packet header (`MAX_MESSAGE_BYTES = 1024 B`; both MTU `23` and MTU `247` supported).
+- **Queue Priority & Coalescing:** Runs at `Priority.TELEMETRY` (`CONTROL > TELEMETRY > NOTIFICATION > ROUTE > ARTWORK`) coalesced at ~`250 ms` (~4 Hz). During active navigation with a valid/fresh fix, `nav_state` carries fused vehicle speed/acceleration; outside navigation or on `UNAVAILABLE`/`STALE`/`NO_PERMISSION`, `veh_state` transmits independently.
+- **Background & Foreground Service Compliance:** `VisteonBleService` declares `foregroundServiceType="connectedDevice|location"` (activating location FGS on Android 14+ only when runtime location permission is granted, with zero `ACCESS_BACKGROUND_LOCATION`), keeping real GPS dashboard tracking running across screen switches and screen lock while an authorized session is active.
+- **Acceleration Semantics:** `acc_mps2` is derived strictly from smoothed GPS horizontal speed deltas (with conservative Haversine distance fallback) rather than raw phone accelerometer axes, and `VariableSpeedRouteSimulator` feeds synchronized variable-speed acceleration, braking, cruise, temporary stops, reroutes, and arrival directly into MapLibre's `LocationEngine`.
+- See [VISTEON_BLUETOOTH_CLASSIC_PROTOCOL.md](VISTEON_BLUETOOTH_CLASSIC_PROTOCOL.md) Section 9 for complete schema tables and all 8 JSON fixtures (real tracking without nav, active nav, simulated acceleration, simulated braking, stationary, GPS unavailable, stale location, and navigation cancelled with active dashboard tracking).
+
+---
+
+## 11. Day 6C.4 Unified Integration Contract & Atomic Queue Hardening
+
+- **Unified Reference & Fixtures:** All message types, additive fields (`dev_info` capability/availability payload, `man_id` stable maneuver identity on `nav_state`), commands (`GET_CAPABILITIES`, `GET_SYNC`, `PING` RTT echo), queue rules, and receiver requirements are consolidated in **[VISTEON_DASHBOARD_INTEGRATION.md](VISTEON_DASHBOARD_INTEGRATION.md)** with machine-readable fixtures in **[protocol-fixtures/](protocol-fixtures/)**.
+- **Atomic BLE Group Protection:** `BleGattOperationQueue` protects any started multi-fragment group (`CONTROL`, `TELEMETRY`, `NOTIFICATION`, `ROUTE`, `ARTWORK`) from mid-message interleaving or partial fragment shedding even under combined route + artwork congestion at MTU `23`.

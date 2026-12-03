@@ -1,0 +1,109 @@
+{
+  "scenario": "media_playback_pause_and_artwork_transfer",
+  "description": "Synthetic music track playback followed by SHA-256 verified JPEG artwork chunk transfer and subsequent pause.",
+  "frames": [
+    {
+      "v": 1,
+      "id": 60,
+      "t": "media_state",
+      "p": {
+        "perm": true,
+        "act": true,
+        "pkg": "com.example.player",
+        "app": "Sample Player",
+        "title": "Midnight Highway (Instrumental)",
+        "artist": "Visteon Test Ensemble",
+        "album": "Synthetic Roads",
+        "state": "PLAYING",
+        "pos_ms": 42000,
+        "dur_ms": 210000,
+        "spd": 1.0,
+        "pos_ts": 550000,
+        "acts": {
+          "play": true,
+          "pause": true,
+          "next": true,
+          "prev": true,
+          "seek": true
+        },
+        "vol": 10,
+        "max_vol": 15,
+        "art": true,
+        "art_id": "art-synth-01",
+        "ts_ms": 1733200300000
+      }
+    },
+    {
+      "v": 1,
+      "id": 61,
+      "t": "artwork_meta",
+      "p": {
+        "art_id": "art-synth-01",
+        "mime": "image/jpeg",
+        "bytes": 14,
+        "w": 64,
+        "h": 64,
+        "chunks": 1,
+        "chunk_bytes": 450,
+        "sha256": "0936618c04c6c867c2b88b42599f873be1586da262bb2afaf127849fd5f873fe"
+      }
+    },
+    {
+      "v": 1,
+      "id": 62,
+      "t": "artwork_chunk",
+      "p": {
+        "art_id": "art-synth-01",
+        "seq": 0,
+        "tot": 1,
+        "d": "/9j/4AAQSkZJRgAB/9k="
+      }
+    },
+    {
+      "v": 1,
+      "id": 63,
+      "t": "artwork_end",
+      "p": {
+        "art_id": "art-synth-01",
+        "status": "COMPLETE",
+        "chunks_sent": 1
+      }
+    },
+    {
+      "v": 1,
+      "id": 64,
+      "t": "media_state",
+      "p": {
+        "perm": true,
+        "act": true,
+        "pkg": "com.example.player",
+        "app": "Sample Player",
+        "title": "Midnight Highway (Instrumental)",
+        "artist": "Visteon Test Ensemble",
+        "album": "Synthetic Roads",
+        "state": "PAUSED",
+        "pos_ms": 57500,
+        "dur_ms": 210000,
+        "spd": 0.0,
+        "pos_ts": 565500,
+        "acts": {
+          "play": true,
+          "pause": false,
+          "next": true,
+          "prev": true,
+          "seek": true
+        },
+        "vol": 10,
+        "max_vol": 15,
+        "art": true,
+        "art_id": "art-synth-01",
+        "ts_ms": 1733200315500
+      }
+    }
+  ],
+  "expected_receiver_outcomes": [
+    "Extrapolate progress smoothly from pos_ms=42000 using local receiver monotonic clock when state=PLAYING.",
+    "Verify 14-byte JPEG SHA-256 and render album art on artwork_end COMPLETE (id=63).",
+    "Freeze progress at 57500 ms and keep cached art_id='art-synth-01' intact when state transitions to PAUSED (id=64)."
+  ]
+}

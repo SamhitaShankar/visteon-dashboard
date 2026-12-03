@@ -1,0 +1,94 @@
+{
+  "scenario": "gps_loss_recovery_and_speed_limit_sources",
+  "description": "Simulated GPS loss & recovery over coherent timeline, plus real navigation with unknown road speed limit vs route annotation limit.",
+  "frames": [
+    {
+      "v": 1,
+      "id": 910,
+      "t": "veh_state",
+      "p": {
+        "trk": "NAVIGATING_SIMULATED",
+        "stat": "UNAVAILABLE",
+        "src": "SIMULATED",
+        "perm": true,
+        "gps": false,
+        "vld": true,
+        "frsh": false,
+        "mov": true,
+        "nav": true,
+        "sid": "nav-1733201000000-1",
+        "rid": "route-rev1",
+        "rev": 1,
+        "lat": 12.9725,
+        "lon": 77.6001,
+        "spd_mps": 12.0,
+        "spd_kmh": 43.2,
+        "acc_mps2": null,
+        "hacc_m": 3.5,
+        "slim_kmh": 60.0,
+        "slim_src": "SIMULATED",
+        "slim_vld": true,
+        "ts_ms": 1733201030000
+      }
+    },
+    {
+      "v": 1,
+      "id": 911,
+      "t": "nav_state",
+      "p": {
+        "act": true,
+        "sim": true,
+        "sid": "nav-1733201000000-1",
+        "rid": "route-rev1",
+        "rev": 1,
+        "man_id": "L0-S2:turn:left",
+        "mt": "turn",
+        "mm": "left",
+        "lat": 12.9726,
+        "lon": 77.6012,
+        "brg": 0.0,
+        "spd_kmh": 45.0,
+        "spd_mps": 12.5,
+        "acc_mps2": 0.4,
+        "hacc_m": 3.5,
+        "src": "SIMULATED",
+        "mov": true,
+        "loc_stat": "ACTIVE",
+        "fix_ms": 1733201036500,
+        "slim_kmh": 60.0,
+        "slim_src": "SIMULATED",
+        "slim_vld": true,
+        "ts_ms": 1733201036510
+      }
+    },
+    {
+      "v": 1,
+      "id": 912,
+      "t": "nav_state",
+      "p": {
+        "act": true,
+        "sim": false,
+        "sid": "nav-1733202000000-2",
+        "rid": "route-rev1",
+        "rev": 1,
+        "man_id": "L0-S0:depart:straight",
+        "lat": 12.9716,
+        "lon": 77.59456,
+        "spd_kmh": 40.0,
+        "spd_mps": 11.11,
+        "src": "REAL_GPS",
+        "mov": true,
+        "loc_stat": "ACTIVE",
+        "slim_kmh": null,
+        "slim_src": "UNKNOWN",
+        "slim_vld": false,
+        "ts_ms": 1733202005000
+      }
+    }
+  ],
+  "expected_receiver_outcomes": [
+    "Show temporary GPS Loss banner on id=910 while preserving active nav maneuver card.",
+    "Restore live tracking cleanly on id=911 (loc_stat=ACTIVE, sim=true).",
+    "Display '--' / UNKNOWN speed limit without false overspeed warnings on real route id=912 when slim_vld=false and slim_src=UNKNOWN."
+  ]
+}

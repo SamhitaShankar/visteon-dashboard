@@ -57,6 +57,10 @@ object BluetoothClassicManager : VisteonDashboardTransport {
         return org.maplibre.navigation.android.example.visteon.media.VisteonArtworkProcessor.RFCOMM_RAW_CHUNK_BYTES
     }
 
+    override fun maxRouteRawChunkBytes(): Int {
+        return org.maplibre.navigation.android.example.visteon.route.VisteonRouteProcessor.RFCOMM_RAW_ROUTE_CHUNK_BYTES
+    }
+
     private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val writerExecutor = Executors.newSingleThreadExecutor { runnable ->
         Thread(runnable, "VisteonRfcommWriter").apply { isDaemon = true }
@@ -482,10 +486,13 @@ object BluetoothClassicManager : VisteonDashboardTransport {
             return false
         }
 
+        val rawPrefix = jsonBytes.decodeToString(0, minOf(64, jsonBytes.size))
+        val coalesceKey = if (rawPrefix.contains("\"veh_state\"")) "veh_state" else "nav_state"
         val queued = writeQueue.enqueue(
             id = messageId,
             priority = RfcommWriteQueue.Priority.TELEMETRY,
-            frameBytes = framed
+            frameBytes = framed,
+            coalesceKey = coalesceKey
         )
         updateQueueStats()
         if (!queued) {
@@ -520,6 +527,10 @@ object BluetoothClassicManager : VisteonDashboardTransport {
         }
         scheduleWriterDrain()
         return true
+    }
+
+    override fun sendDeviceInfoFrame(messageId: Int, jsonBytes: ByteArray): Boolean {
+        return enqueueFrameWithPriority(messageId, jsonBytes, RfcommWriteQueue.Priority.CONTROL, "dev_info")
     }
 
     override fun sendMediaStateFrame(messageId: Int, jsonBytes: ByteArray): Boolean {
@@ -559,6 +570,32 @@ object BluetoothClassicManager : VisteonDashboardTransport {
     }
 
     override fun sendArtworkFrame(messageId: Int, jsonBytes: ByteArray, onComplete: (Boolean) -> Unit): Boolean {
+        return sendPriorityCallbackFrame(
+            tag = "artwork",
+            priority = RfcommWriteQueue.Priority.ARTWORK,
+            messageId = messageId,
+            jsonBytes = jsonBytes,
+            onComplete = onComplete
+        )
+    }
+
+    override fun sendRouteFrame(messageId: Int, jsonBytes: ByteArray, onComplete: (Boolean) -> Unit): Boolean {
+        return sendPriorityCallbackFrame(
+            tag = "route",
+            priority = RfcommWriteQueue.Priority.ROUTE,
+            messageId = messageId,
+            jsonBytes = jsonBytes,
+            onComplete = onComplete
+        )
+    }
+
+    private fun sendPriorityCallbackFrame(
+        tag: String,
+        priority: RfcommWriteQueue.Priority,
+        messageId: Int,
+        jsonBytes: ByteArray,
+        onComplete: (Boolean) -> Unit
+    ): Boolean {
         if (!isReady) {
             onComplete(false)
             return false
@@ -567,13 +604,13 @@ object BluetoothClassicManager : VisteonDashboardTransport {
             RfcommFrameCodec.encodeFrame(jsonBytes)
         } catch (e: Exception) {
             incrementCounters { it.copy(txErrors = it.txErrors + 1) }
-            logEvent("RFCOMM artwork frame encode error: ${e.message}")
+            logEvent("RFCOMM $tag frame encode error: ${e.message}")
             onComplete(false)
             return false
         }
         val queued = writeQueue.enqueue(
             id = messageId,
-            priority = RfcommWriteQueue.Priority.ARTWORK,
+            priority = priority,
             frameBytes = framed,
             onComplete = onComplete
         )

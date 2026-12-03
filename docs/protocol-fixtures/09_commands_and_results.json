@@ -1,0 +1,100 @@
+{
+  "scenario": "command_requests_and_correlated_results",
+  "description": "Inbound dashboard commands and authoritative Android cmd_res outcomes including PING echo, validation errors, reserved call commands, and duplicate rejection.",
+  "frames": [
+    {
+      "v": 1,
+      "id": 801,
+      "t": "cmd",
+      "p": {
+        "cmd": "PING",
+        "args": { "t0": "991234" }
+      }
+    },
+    {
+      "v": 1,
+      "id": 80,
+      "t": "cmd_res",
+      "p": {
+        "req_id": 801,
+        "cmd": "PING",
+        "ok": true,
+        "code": "OK",
+        "msg": "pong",
+        "data": {
+          "proto_v": "1",
+          "nav_active": "true",
+          "host_ts_ms": "1733200500000",
+          "echo_t0": "991234"
+        }
+      }
+    },
+    {
+      "v": 1,
+      "id": 802,
+      "t": "cmd",
+      "p": {
+        "cmd": "GET_CAPABILITIES",
+        "args": {}
+      }
+    },
+    {
+      "v": 1,
+      "id": 803,
+      "t": "cmd",
+      "p": {
+        "cmd": "MEDIA_SEEK",
+        "args": { "pos_ms": "-50" }
+      }
+    },
+    {
+      "v": 1,
+      "id": 81,
+      "t": "cmd_res",
+      "p": {
+        "req_id": 803,
+        "cmd": "MEDIA_SEEK",
+        "ok": false,
+        "code": "MALFORMED_REQUEST",
+        "msg": "MEDIA_SEEK requires non-negative integer argument 'pos_ms'"
+      }
+    },
+    {
+      "v": 1,
+      "id": 804,
+      "t": "cmd",
+      "p": {
+        "cmd": "CALL_ANSWER",
+        "args": {}
+      }
+    },
+    {
+      "v": 1,
+      "id": 82,
+      "t": "cmd_res",
+      "p": {
+        "req_id": 804,
+        "cmd": "CALL_ANSWER",
+        "ok": false,
+        "code": "UNSUPPORTED_COMMAND",
+        "msg": "Call command 'CALL_ANSWER' is reserved for future phase"
+      }
+    },
+    {
+      "v": 1,
+      "id": 83,
+      "t": "cmd_res",
+      "p": {
+        "req_id": 801,
+        "cmd": "PING",
+        "ok": false,
+        "code": "DUPLICATE_COMMAND",
+        "msg": "Duplicate command request id=801 rejected"
+      }
+    }
+  ],
+  "expected_receiver_outcomes": [
+    "Correlate cmd_res via req_id and compute RTT using local_mono_now - int(echo_t0) on PING OK.",
+    "Surface explicit validation/unsupported/duplicate errors rather than assuming optimistic state mutation."
+  ]
+}

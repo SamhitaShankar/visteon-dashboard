@@ -142,6 +142,7 @@ class RfcommWriteQueue(
         TELEMETRY,    // High: navigation state updates (coalesces older queued TELEMETRY)
         NOTIFICATION, // High-normal: call alerts & message notifications
         MEDIA,        // Medium: media state updates (coalesces older queued MEDIA)
+        ROUTE,        // Bulk-priority: chunked route polyline frames (preempts ARTWORK without blocking nav/calls)
         ARTWORK       // Lowest: chunked album artwork frames
     }
 
@@ -149,7 +150,8 @@ class RfcommWriteQueue(
         val id: Int,
         val priority: Priority,
         val frameBytes: ByteArray,
-        val onComplete: (Boolean) -> Unit = {}
+        val onComplete: (Boolean) -> Unit = {},
+        val coalesceKey: String? = null
     )
 
     private val queue = ArrayDeque<FrameWriteItem>()
@@ -161,14 +163,16 @@ class RfcommWriteQueue(
         id: Int,
         priority: Priority,
         frameBytes: ByteArray,
-        onComplete: (Boolean) -> Unit = {}
+        onComplete: (Boolean) -> Unit = {},
+        coalesceKey: String? = null
     ): Boolean {
         if (priority == Priority.TELEMETRY || priority == Priority.MEDIA) {
-            // Coalesce pending unstarted frames of the SAME priority, never touching inFlightItem
+            // Coalesce pending unstarted frames sharing the same priority + stream key, never touching inFlightItem
             val iterator = queue.iterator()
             while (iterator.hasNext()) {
                 val existing = iterator.next()
-                if (existing.priority == priority) {
+                val keyMatches = coalesceKey == null || existing.coalesceKey == null || existing.coalesceKey == coalesceKey
+                if (existing.priority == priority && keyMatches) {
                     iterator.remove()
                     existing.onComplete(false)
                     if (priority == Priority.TELEMETRY) {
@@ -184,7 +188,7 @@ class RfcommWriteQueue(
             }
         }
 
-        val item = FrameWriteItem(id, priority, frameBytes, onComplete)
+        val item = FrameWriteItem(id, priority, frameBytes, onComplete, coalesceKey)
         val list = queue.toMutableList()
         var insertIdx = list.size
         if (priority != Priority.ARTWORK) {
@@ -232,8 +236,8 @@ class RfcommWriteQueue(
     fun droppedTelemetryCount(): Long = droppedStaleTelemetryCount
 
     private fun shedLowestPriorityLocked(incomingPriority: Priority): Boolean {
-        // Prefer shedding ARTWORK, then MEDIA, then NOTIFICATION, then TELEMETRY
-        val order = listOf(Priority.ARTWORK, Priority.MEDIA, Priority.NOTIFICATION, Priority.TELEMETRY)
+        // Prefer shedding ARTWORK, then ROUTE, then MEDIA, then NOTIFICATION, then TELEMETRY
+        val order = listOf(Priority.ARTWORK, Priority.ROUTE, Priority.MEDIA, Priority.NOTIFICATION, Priority.TELEMETRY)
         for (p in order) {
             if (p.ordinal < incomingPriority.ordinal && p != Priority.ARTWORK) continue
             val it = queue.iterator()

@@ -30,6 +30,7 @@ public class MapLibreNavigationActivity extends AppCompatActivity implements OnN
   private static MilestoneEventListener customMilestoneEventListener;
   private static NavigationListener customNavigationListener;
   private static RouteListener customRouteListener;
+  private static org.maplibre.navigation.core.location.engine.LocationEngine customLocationEngine;
 
   public static void setCustomProgressChangeListener(ProgressChangeListener listener) {
     customProgressChangeListener = listener;
@@ -47,11 +48,16 @@ public class MapLibreNavigationActivity extends AppCompatActivity implements OnN
     customRouteListener = listener;
   }
 
+  public static void setCustomLocationEngine(org.maplibre.navigation.core.location.engine.LocationEngine engine) {
+    customLocationEngine = engine;
+  }
+
   public static void clearCustomListeners() {
     customProgressChangeListener = null;
     customMilestoneEventListener = null;
     customNavigationListener = null;
     customRouteListener = null;
+    customLocationEngine = null;
   }
 
   private NavigationView navigationView;
@@ -209,6 +215,9 @@ public class MapLibreNavigationActivity extends AppCompatActivity implements OnN
     }
     if (customRouteListener != null) {
       options.routeListener(customRouteListener);
+    }
+    if (customLocationEngine != null) {
+      options.locationEngine(customLocationEngine);
     }
     options.directionsRoute(route);
     extractConfiguration(options);

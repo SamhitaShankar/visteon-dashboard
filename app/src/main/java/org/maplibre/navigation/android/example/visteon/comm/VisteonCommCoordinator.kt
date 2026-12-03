@@ -15,6 +15,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import org.maplibre.navigation.android.example.BuildConfig
 import org.maplibre.navigation.android.example.visteon.ble.AuthorizedDeviceStore
+import org.maplibre.navigation.android.example.visteon.ble.BleAvailabilityPayload
 import org.maplibre.navigation.android.example.visteon.ble.BleArtworkChunkPayload
 import org.maplibre.navigation.android.example.visteon.ble.BleArtworkEndPayload
 import org.maplibre.navigation.android.example.visteon.ble.BleArtworkMetaPayload
@@ -22,6 +23,8 @@ import org.maplibre.navigation.android.example.visteon.ble.BleCommandDispatcher
 import org.maplibre.navigation.android.example.visteon.ble.BleCommandName
 import org.maplibre.navigation.android.example.visteon.ble.BleCommandResultPayload
 import org.maplibre.navigation.android.example.visteon.ble.BleConnectionState
+import org.maplibre.navigation.android.example.visteon.ble.BleDeviceInfoEnvelope
+import org.maplibre.navigation.android.example.visteon.ble.BleDeviceInfoPayload
 import org.maplibre.navigation.android.example.visteon.ble.BleDualMtuVerificationReport
 import org.maplibre.navigation.android.example.visteon.ble.BleMediaEnvelope
 import org.maplibre.navigation.android.example.visteon.ble.BleMessageType
@@ -32,7 +35,13 @@ import org.maplibre.navigation.android.example.visteon.ble.BlePacketReassembler
 import org.maplibre.navigation.android.example.visteon.ble.BlePermissionHelper
 import org.maplibre.navigation.android.example.visteon.ble.BleProtocolCodec
 import org.maplibre.navigation.android.example.visteon.ble.BleProtocolVerificationRunner
+import org.maplibre.navigation.android.example.visteon.ble.BleRouteChunkPayload
+import org.maplibre.navigation.android.example.visteon.ble.BleRouteClearPayload
+import org.maplibre.navigation.android.example.visteon.ble.BleRouteEndPayload
+import org.maplibre.navigation.android.example.visteon.ble.BleRouteMetaEnvelope
+import org.maplibre.navigation.android.example.visteon.ble.BleRouteMetaPayload
 import org.maplibre.navigation.android.example.visteon.ble.BleStatusCode
+import org.maplibre.navigation.android.example.visteon.ble.BleVehicleTelemetryEnvelope
 import org.maplibre.navigation.android.example.visteon.ble.MediaCommandHandler
 import org.maplibre.navigation.android.example.visteon.ble.NavigationCommandHandler
 import org.maplibre.navigation.android.example.visteon.ble.SharedPreferencesAuthorizedDeviceStore
@@ -41,6 +50,12 @@ import org.maplibre.navigation.android.example.visteon.ble.VisteonBleManager
 import org.maplibre.navigation.android.example.visteon.ble.VisteonBleUiState
 import org.maplibre.navigation.android.example.visteon.bridge.NavCommandExecutionResult
 import org.maplibre.navigation.android.example.visteon.bridge.VisteonNavigationBridge
+import org.maplibre.navigation.android.example.visteon.location.RawLocationSample
+import org.maplibre.navigation.android.example.visteon.location.VehicleLocationSource
+import org.maplibre.navigation.android.example.visteon.location.VehicleTelemetryState
+import org.maplibre.navigation.android.example.visteon.location.VehicleTelemetryStatus
+import org.maplibre.navigation.android.example.visteon.location.VehicleTrackingMode
+import org.maplibre.navigation.android.example.visteon.location.VisteonLocationTracker
 import org.maplibre.navigation.android.example.visteon.classic.BluetoothClassicManager
 import org.maplibre.navigation.android.example.visteon.classic.BluetoothClassicUiState
 import org.maplibre.navigation.android.example.visteon.classic.RfcommFrameCodec
@@ -66,6 +81,15 @@ import org.maplibre.navigation.android.example.visteon.notifications.VisteonNoti
 import org.maplibre.navigation.android.example.visteon.notifications.VisteonNotificationManager
 import org.maplibre.navigation.android.example.visteon.notifications.VisteonNotificationPreferences
 import org.maplibre.navigation.android.example.visteon.notifications.VisteonNotificationState
+import org.maplibre.navigation.android.example.visteon.route.PreparedRouteSnapshot
+import org.maplibre.navigation.android.example.visteon.route.RouteTransferProgress
+import org.maplibre.navigation.android.example.visteon.route.RouteTransferReassembler
+import org.maplibre.navigation.android.example.visteon.route.RouteTransferState
+import org.maplibre.navigation.android.example.visteon.route.VisteonRouteProcessor
+import org.maplibre.navigation.android.example.visteon.settings.VisteonAppPreferences
+import org.maplibre.navigation.core.models.DirectionsRoute
+import org.maplibre.navigation.core.models.RouteLeg
+import org.maplibre.navigation.core.models.UnitType
 import timber.log.Timber
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -121,6 +145,31 @@ data class ConnectionDeviceListItem(
     val isConnecting: Boolean
 )
 
+data class IntegrationVerificationReport(
+    val capabilitiesPassed: Boolean,
+    val navigationPassed: Boolean,
+    val vehicleTelemetryPassed: Boolean,
+    val routeGeometryPassed: Boolean,
+    val mediaAndArtworkPassed: Boolean,
+    val notificationsPassed: Boolean,
+    val commandsPassed: Boolean,
+    val rfcommFramingPassed: Boolean,
+    val bleMtu23Passed: Boolean,
+    val bleMtu247Passed: Boolean
+) {
+    val overallPassed: Boolean
+        get() = capabilitiesPassed &&
+            navigationPassed &&
+            vehicleTelemetryPassed &&
+            routeGeometryPassed &&
+            mediaAndArtworkPassed &&
+            notificationsPassed &&
+            commandsPassed &&
+            rfcommFramingPassed &&
+            bleMtu23Passed &&
+            bleMtu247Passed
+}
+
 data class VisteonCommUiState(
     val selectedTransport: VisteonTransportType = VisteonTransportType.BLUETOOTH_CLASSIC_RFCOMM,
     val isBluetoothAdapterAvailable: Boolean = false,
@@ -131,6 +180,13 @@ data class VisteonCommUiState(
     val latestOutgoingTelemetryJson: String? = null,
     val latestOutgoingPayloadBytes: Int = 0,
     val latestOutgoingBlePackets: Int = 0,
+    val latestOutgoingRouteJson: String? = null,
+    val routeTransferProgress: RouteTransferProgress = RouteTransferProgress(),
+    val routeLoopbackSummary: String? = null,
+    val vehicleTelemetry: VehicleTelemetryState = VehicleTelemetryState(),
+    val dashboardTrackingEnabled: Boolean = true,
+    val latestOutgoingVehicleJson: String? = null,
+    val vehicleLoopbackSummary: String? = null,
     val latestOutgoingMediaJson: String? = null,
     val mediaState: VisteonMediaState = VisteonMediaState(),
     val artworkTransferProgress: ArtworkTransferProgress = ArtworkTransferProgress(),
@@ -138,6 +194,8 @@ data class VisteonCommUiState(
     val notificationState: VisteonNotificationState = VisteonNotificationState(),
     val latestOutgoingNotificationJson: String? = null,
     val notificationLoopbackSummary: String? = null,
+    val latestDeviceInfoJson: String? = null,
+    val integrationVerificationSummary: String? = null,
     val classicState: BluetoothClassicUiState = BluetoothClassicUiState(),
     val bleState: VisteonBleUiState = VisteonBleUiState(),
     val commandLogs: List<String> = emptyList(),
@@ -166,13 +224,17 @@ object VisteonCommCoordinator : VisteonTransportCallbacks {
 
     private var authorizedStore: AuthorizedDeviceStore? = null
     private var navSubJob: Job? = null
+    private var routeSubJob: Job? = null
+    private var vehicleSubJob: Job? = null
     private var mediaSubJob: Job? = null
     private var notifSubJob: Job? = null
     private var bleSubJob: Job? = null
     private var classicSubJob: Job? = null
     private var coalesceJob: Job? = null
+    private var vehicleCoalesceJob: Job? = null
     private var mediaCoalesceJob: Job? = null
     private var artworkTransferJob: Job? = null
+    private var routeTransferJob: Job? = null
 
     @Volatile
     private var lastSentSignature: String? = null
@@ -202,6 +264,27 @@ object VisteonCommCoordinator : VisteonTransportCallbacks {
     private var activeArtworkTransferId: String? = null
 
     @Volatile
+    private var lastTransferredRouteKey: String? = null
+
+    @Volatile
+    private var activeRouteTransferKey: String? = null
+
+    @Volatile
+    private var activeRouteSnapshotForCancel: PreparedRouteSnapshot? = null
+
+    @Volatile
+    private var hadActiveRouteOnTransport: Boolean = false
+
+    @Volatile
+    private var lastSentVehicleSignature: String? = null
+
+    @Volatile
+    private var lastVehicleSentTimeMs: Long = 0L
+
+    @Volatile
+    private var pendingVehicleState: VehicleTelemetryState? = null
+
+    @Volatile
     private var lastSentNotifEventKey: String? = null
 
     @Volatile
@@ -216,6 +299,36 @@ object VisteonCommCoordinator : VisteonTransportCallbacks {
             activePhysicalTransport()?.takeIf { it.isReady }?.let { transport ->
                 pushTelemetryToTransport(transport, state, forceSend = true)
             }
+        }
+
+        override fun onGetRouteRequested(): Boolean {
+            val transport = activePhysicalTransport()?.takeIf { it.isReady } ?: return false
+            val currentRoute = VisteonNavigationBridge.activeRoute.value ?: run {
+                pushRouteClearToTransport(transport, sessionId = null, reason = "GET_ROUTE_IDLE")
+                return false
+            }
+            startRouteTransfer(transport, currentRoute, forceRestart = true)
+            return true
+        }
+
+        override fun onGetVehicleRequested(): Boolean {
+            val transport = activePhysicalTransport()?.takeIf { it.isReady } ?: return false
+            pushVehicleStateToTransport(transport, VisteonLocationTracker.telemetryState.value, forceSend = true)
+            return true
+        }
+
+        override fun onGetCapabilitiesRequested(): BleDeviceInfoPayload {
+            val caps = buildCurrentCapabilitiesPayload()
+            activePhysicalTransport()?.takeIf { it.isReady }?.let { transport ->
+                pushDeviceInfoToTransport(transport, caps)
+            }
+            return caps
+        }
+
+        override fun onGetSyncRequested(): Boolean {
+            val transport = activePhysicalTransport()?.takeIf { it.isReady } ?: return false
+            performFullStateSync(transport, reason = "GET_SYNC")
+            return true
         }
 
         override fun setMuted(muted: Boolean): NavCommandExecutionResult {
@@ -266,6 +379,7 @@ object VisteonCommCoordinator : VisteonTransportCallbacks {
 
         VisteonMediaManager.init(app)
         VisteonNotificationManager.init(app)
+        VisteonLocationTracker.init(app)
         BluetoothClassicManager.init(app, this)
         VisteonBleManager.initWithCoordinator(app, this)
         refreshEnvironmentStatus()
@@ -273,9 +387,11 @@ object VisteonCommCoordinator : VisteonTransportCallbacks {
         if (initialized.compareAndSet(false, true)) {
             observeTransports()
             observeNavigationTelemetry()
+            observeRouteLifecycle()
+            observeVehicleTelemetry()
             observeMediaTelemetry()
             observeNotificationTelemetry()
-            appendDiagnosticLog("SYSTEM", "VisteonCommCoordinator initialized (Classic RFCOMM primary + Media & Notifications ready)")
+            appendDiagnosticLog("SYSTEM", "VisteonCommCoordinator initialized (Classic RFCOMM primary + Route, Vehicle, Media & Notifications ready)")
         }
     }
 
@@ -284,19 +400,29 @@ object VisteonCommCoordinator : VisteonTransportCallbacks {
         if (current == transport) return
 
         cancelActiveArtworkTransfer(sendCancelFrame = false)
+        cancelActiveRouteTransfer(sendTerminalStatus = null)
         when (current) {
             VisteonTransportType.BLUETOOTH_CLASSIC_RFCOMM -> BluetoothClassicManager.disconnect(manual = true)
             VisteonTransportType.BLE_GATT -> VisteonBleManager.disconnect(manual = true)
         }
 
         coalesceJob?.cancel()
+        vehicleCoalesceJob?.cancel()
         mediaCoalesceJob?.cancel()
         pendingState = null
+        pendingVehicleState = null
         pendingMediaState = null
         lastSentSignature = null
         lastSentTransitionKey = null
+        lastSentVehicleSignature = null
         lastSentMediaSignature = null
         lastTransferredArtworkId = null
+        lastTransferredRouteKey = null
+        hadActiveRouteOnTransport = false
+        VisteonLocationTracker.setDashboardTrackingAuthorization(
+            authorized = false,
+            enabledByUser = _uiState.value.dashboardTrackingEnabled
+        )
         lastSentNotifEventKey = null
         lastSentNotifStateKey = null
         commandDispatcher.resetSession()
@@ -321,6 +447,7 @@ object VisteonCommCoordinator : VisteonTransportCallbacks {
         VisteonBleManager.refreshEnvironmentStatus()
         VisteonMediaManager.refreshActiveSessions()
         VisteonNotificationManager.onAccessOrEnvironmentChanged()
+        VisteonLocationTracker.refreshEnvironmentAndSubscription()
 
         _uiState.value = _uiState.value.copy(
             isBluetoothAdapterAvailable = adapter != null,
@@ -1022,6 +1149,233 @@ object VisteonCommCoordinator : VisteonTransportCallbacks {
         return overall
     }
 
+    fun setDashboardTrackingEnabled(enabled: Boolean) {
+        _uiState.value = _uiState.value.copy(dashboardTrackingEnabled = enabled)
+        val ready = activePhysicalTransport()?.isReady == true
+        VisteonLocationTracker.setDashboardTrackingAuthorization(authorized = ready, enabledByUser = enabled)
+        appendDiagnosticLog("VEHICLE", "Dashboard GPS tracking ${if (enabled) "enabled" else "disabled"} (sessionReady=$ready)")
+    }
+
+    fun runVehicleTelemetryLoopbackVerification(): Boolean {
+        if (!BuildConfig.DEBUG) return false
+        val isBle = _uiState.value.selectedTransport == VisteonTransportType.BLE_GATT
+        val maxBytes = if (isBle) VisteonBleConstants.MAX_MESSAGE_BYTES else VisteonClassicConstants.MAX_FRAME_PAYLOAD_BYTES
+        val live = _uiState.value.vehicleTelemetry
+        val sampleState = if (live.isLocationValid) {
+            live
+        } else {
+            VehicleTelemetryState(
+                trackingMode = VehicleTrackingMode.DASHBOARD_TRACKING_REAL_GPS,
+                status = VehicleTelemetryStatus.ACTIVE,
+                hasLocationPermission = true,
+                isGpsAvailable = true,
+                locationSource = VehicleLocationSource.REAL_GPS,
+                isLocationValid = true,
+                isLocationFresh = true,
+                isMoving = true,
+                latitude = 12.971599,
+                longitude = 77.594563,
+                speedMps = 13.5f,
+                speedKmh = 48.6f,
+                longitudinalAccelerationMps2 = 1.45f,
+                bearingDegrees = 88.0f,
+                horizontalAccuracyMeters = 4.2f,
+                speedAccuracyMps = 0.4f,
+                bearingAccuracyDegrees = 3.0f,
+                fixTimestampMs = System.currentTimeMillis(),
+                monotonicSampleMs = 12_000L,
+                sampleAgeMs = 0L,
+                isNavigating = false
+            )
+        }
+        val staleState = sampleState.copy(
+            status = VehicleTelemetryStatus.STALE,
+            isLocationFresh = false,
+            longitudinalAccelerationMps2 = null,
+            sampleAgeMs = 6_200L
+        )
+
+        var framesOk = true
+        listOf(sampleState, staleState).forEach { st ->
+            val bytes = BleProtocolCodec.encodeVehicleStateEnvelope(nextId(), st, maxBytes)
+            val roundTripped = if (isBle) {
+                val att = BlePacketFramer.computeAttPayloadSize(VisteonBleConstants.DEFAULT_MTU)
+                val pkts = BlePacketFramer.fragment(nextId(), bytes, att)
+                val r = BlePacketReassembler()
+                var out: ByteArray? = null
+                pkts.forEach { p ->
+                    val res = r.onPacketReceived(p)
+                    if (res is BlePacketReassembler.ReassemblyResult.Complete) out = res.payload
+                }
+                out?.contentEquals(bytes) == true
+            } else {
+                val rf = RfcommFrameCodec.encodeFrame(bytes)
+                val res = RfcommFrameDecoder().feed(rf)
+                res.frames.size == 1 && res.frames[0].contentEquals(bytes)
+            }
+            val decoded = runCatching {
+                BleProtocolCodec.json.decodeFromString<BleVehicleTelemetryEnvelope>(bytes.decodeToString())
+            }.getOrNull()
+            if (!roundTripped || decoded == null || decoded.payload.status != st.status.wireValue) {
+                framesOk = false
+            }
+        }
+
+        val activeBytes = BleProtocolCodec.encodeVehicleStateEnvelope(nextId(), sampleState, maxBytes)
+        val tag = if (isBle) "BLE-MTU23" else "RFCOMM"
+        val summary = "[$tag VEHICLE LOOP] verdict=${if (framesOk) "PASS" else "FAIL"} | veh_state=${activeBytes.size}B | src=${sampleState.locationSource.wireValue}"
+        _uiState.value = _uiState.value.copy(
+            latestOutgoingVehicleJson = activeBytes.decodeToString(),
+            vehicleLoopbackSummary = summary
+        )
+        appendDiagnosticLog("VEH-LOOP", summary)
+        return framesOk
+    }
+
+    fun runRouteLoopbackVerification(): Boolean {
+        if (!BuildConfig.DEBUG) return false
+        val transport = _uiState.value.selectedTransport
+        val isBle = transport == VisteonTransportType.BLE_GATT
+        val maxJsonBytes = if (isBle) VisteonBleConstants.MAX_MESSAGE_BYTES else VisteonClassicConstants.MAX_FRAME_PAYLOAD_BYTES
+        val rawChunkBytes = if (isBle) {
+            VisteonRouteProcessor.BLE_RAW_ROUTE_CHUNK_BYTES
+        } else {
+            VisteonRouteProcessor.RFCOMM_RAW_ROUTE_CHUNK_BYTES
+        }
+
+        val active = VisteonNavigationBridge.activeRoute.value
+        val sampleRoute = active ?: run {
+            // Deterministic multi-chunk polyline6 fixture when no active route is loaded
+            val longPolyline = "qe{eiA~c||qC" + "_ibE_ibE".repeat(420)
+            val synthDirections = DirectionsRoute(
+                geometry = longPolyline,
+                legs = emptyList(),
+                distance = 12_450.0,
+                duration = 960.0
+            )
+            VisteonRouteProcessor.prepareFromDirectionsRoute(
+                sessionId = "sim-route-loop-1",
+                revision = 1,
+                route = synthDirections,
+                destinationName = "Route Loopback Destination",
+                destinationLat = 13.08268,
+                destinationLon = 80.27072,
+                originLatFallback = 12.97160,
+                originLonFallback = 77.59456,
+                isSimulated = true
+            ) ?: return false
+        }
+
+        val chunks = VisteonRouteProcessor.chunkRouteBytes(sampleRoute.utf8Bytes, rawChunkBytes)
+        val meta = BleRouteMetaPayload(
+            sessionId = sampleRoute.sessionId,
+            routeId = sampleRoute.routeId,
+            revision = sampleRoute.revision,
+            encoding = sampleRoute.encoding,
+            precision = sampleRoute.precision,
+            totalBytes = sampleRoute.totalBytes,
+            totalChunks = chunks.size,
+            maxChunkBytes = rawChunkBytes,
+            sha256Full = sampleRoute.sha256Full,
+            totalDistanceMeters = sampleRoute.totalDistanceMeters,
+            totalDurationSeconds = sampleRoute.totalDurationSeconds,
+            originLatitude = sampleRoute.originLatitude,
+            originLongitude = sampleRoute.originLongitude,
+            destinationLatitude = sampleRoute.destinationLatitude,
+            destinationLongitude = sampleRoute.destinationLongitude,
+            destinationName = sampleRoute.destinationName,
+            isSimulated = sampleRoute.isSimulated,
+            timestampMs = System.currentTimeMillis()
+        )
+        val metaBytes = BleProtocolCodec.encodeRouteMetaEnvelope(nextId(), meta, maxJsonBytes)
+        val chunkFrames = chunks.mapIndexed { idx, b64 ->
+            BleProtocolCodec.encodeRouteChunkEnvelope(
+                nextId(),
+                BleRouteChunkPayload(
+                    sessionId = sampleRoute.sessionId,
+                    routeId = sampleRoute.routeId,
+                    revision = sampleRoute.revision,
+                    sequence = idx,
+                    totalChunks = chunks.size,
+                    dataBase64 = b64
+                ),
+                maxJsonBytes
+            )
+        }
+        val endBytes = BleProtocolCodec.encodeRouteEndEnvelope(
+            nextId(),
+            BleRouteEndPayload(
+                sessionId = sampleRoute.sessionId,
+                routeId = sampleRoute.routeId,
+                revision = sampleRoute.revision,
+                status = "COMPLETE",
+                chunksSent = chunks.size,
+                timestampMs = System.currentTimeMillis()
+            ),
+            maxJsonBytes
+        )
+
+        var transportOk = true
+        (listOf(metaBytes) + chunkFrames + listOf(endBytes)).forEach { frame ->
+            val ok = if (isBle) {
+                val att = BlePacketFramer.computeAttPayloadSize(VisteonBleConstants.DEFAULT_MTU)
+                val pkts = BlePacketFramer.fragment(nextId(), frame, att)
+                val bleReasm = BlePacketReassembler()
+                var out: ByteArray? = null
+                pkts.forEach { p ->
+                    val res = bleReasm.onPacketReceived(p)
+                    if (res is BlePacketReassembler.ReassemblyResult.Complete) out = res.payload
+                }
+                out?.contentEquals(frame) == true
+            } else {
+                val rfFrame = RfcommFrameCodec.encodeFrame(frame)
+                val res = RfcommFrameDecoder().feed(rfFrame)
+                res.frames.size == 1 && res.frames[0].contentEquals(frame)
+            }
+            if (!ok) transportOk = false
+        }
+
+        val reasm = RouteTransferReassembler()
+        var reasmOk = reasm.onMetaReceived(meta) is RouteTransferReassembler.Result.AcceptedMeta
+        chunks.forEachIndexed { idx, b64 ->
+            val chunkRes = reasm.onChunkReceived(
+                BleRouteChunkPayload(
+                    sessionId = sampleRoute.sessionId,
+                    routeId = sampleRoute.routeId,
+                    revision = sampleRoute.revision,
+                    sequence = idx,
+                    totalChunks = chunks.size,
+                    dataBase64 = b64
+                )
+            )
+            if (chunkRes !is RouteTransferReassembler.Result.AcceptedChunk) reasmOk = false
+        }
+        val finalRes = reasm.onEndReceived(
+            BleRouteEndPayload(
+                sessionId = sampleRoute.sessionId,
+                routeId = sampleRoute.routeId,
+                revision = sampleRoute.revision,
+                status = "COMPLETE",
+                chunksSent = chunks.size,
+                timestampMs = System.currentTimeMillis()
+            )
+        )
+        val reconstructedOk = finalRes is RouteTransferReassembler.Result.Complete &&
+            finalRes.polyline == sampleRoute.polyline &&
+            finalRes.precision == VisteonRouteProcessor.POLYLINE_PRECISION
+
+        val overall = transportOk && reasmOk && reconstructedOk
+        val tag = if (isBle) "BLE-MTU23" else "RFCOMM"
+        val sourceLabel = if (active != null) "active route" else "synthetic route"
+        val summary = "[$tag ROUTE LOOP] verdict=${if (overall) "PASS" else "FAIL"} | $sourceLabel rid=${sampleRoute.routeId} rev=${sampleRoute.revision} | ${sampleRoute.totalBytes}B (${chunks.size} chunks, sha256=${reconstructedOk})"
+        _uiState.value = _uiState.value.copy(
+            latestOutgoingRouteJson = metaBytes.decodeToString(),
+            routeLoopbackSummary = summary
+        )
+        appendDiagnosticLog("ROUTE-LOOP", summary)
+        return overall
+    }
+
     fun runNotificationLoopbackVerification(): Boolean {
         if (!BuildConfig.DEBUG) return false
         val transport = _uiState.value.selectedTransport
@@ -1111,24 +1465,175 @@ object VisteonCommCoordinator : VisteonTransportCallbacks {
         return overall
     }
 
-    // ---- Transport Callbacks ----
-    override fun onTransportReady(transport: VisteonTransportType, deviceName: String) {
-        if (transport != _uiState.value.selectedTransport) {
-            Timber.w("Ignoring onTransportReady from inactive transport %s", transport)
-            return
+    fun runConsolidatedIntegrationVerification(): IntegrationVerificationReport {
+        val currentTransport = _uiState.value.selectedTransport
+        val navState = VisteonNavigationBridge.navigationState.value.copy(
+            isNavigating = true,
+            isSimulated = true,
+            maneuverId = VisteonNavigationBridge.navigationState.value.maneuverId ?: "L0-S1:turn:right"
+        )
+        val capsPayload = buildCurrentCapabilitiesPayload()
+        val devInfoBytes = runCatching {
+            BleProtocolCodec.encodeDeviceInfoEnvelope(nextId(), capsPayload, VisteonBleConstants.MAX_MESSAGE_BYTES)
+        }.getOrNull()
+        val devInfoBle23Ok = devInfoBytes != null && roundTripBlePacket(devInfoBytes, VisteonBleConstants.DEFAULT_MTU)
+        val devInfoBle247Ok = devInfoBytes != null && roundTripBlePacket(devInfoBytes, 247)
+        val devInfoRfcommOk = devInfoBytes != null && roundTripRfcommFrame(devInfoBytes)
+        val capabilitiesOk = devInfoBytes != null &&
+            BleProtocolCodec.decodeDeviceInfo(devInfoBytes).isSuccess &&
+            devInfoBle23Ok && devInfoBle247Ok && devInfoRfcommOk
+
+        val bleDualReport = BleProtocolVerificationRunner.runDualMtuNavVerification(navState, nextId())
+        val rfcommReport = RfcommProtocolVerificationRunner.runSelfTest(navState, nextId())
+
+        val vehicleOk = runVehicleTelemetryLoopbackVerification()
+        val routeOk = runRouteLoopbackVerification()
+        val mediaArtOk = runMediaAndArtworkLoopbackVerification()
+        val notifOk = runNotificationLoopbackVerification()
+
+        val cmdNamesToVerify = listOf(
+            BleCommandName.PING,
+            BleCommandName.GET_CAPABILITIES,
+            BleCommandName.GET_NAV,
+            BleCommandName.GET_ROUTE,
+            BleCommandName.GET_VEHICLE,
+            BleCommandName.MEDIA_GET_STATE
+        )
+        var cmdsOk = true
+        cmdNamesToVerify.forEach { cmd ->
+            val reqBytes = BleProtocolCodec.encodeCommandEnvelope(nextId(), cmd, mapOf("t0" to "1000"))
+            val res = commandDispatcher.dispatch(reqBytes, isAuthorizedSource = true)
+            if (!res.ok && cmd != BleCommandName.GET_SYNC) cmdsOk = false
+        }
+        val reservedRes = commandDispatcher.dispatch(
+            BleProtocolCodec.encodeCommandEnvelope(nextId(), "CALL_ANSWER"),
+            isAuthorizedSource = true
+        )
+        if (reservedRes.ok || reservedRes.code != BleStatusCode.UNSUPPORTED_COMMAND) {
+            cmdsOk = false
         }
         commandDispatcher.resetSession()
-        lastSentSignature = null
-        lastSentTransitionKey = null
-        lastSentMediaSignature = null
-        lastTransferredArtworkId = null
-        lastSentNotifEventKey = null
-        lastSentNotifStateKey = null
-        cancelActiveArtworkTransfer(sendCancelFrame = false)
 
-        appendDiagnosticLog(transport.name, "Session READY: $deviceName (pushing initial nav, media & non-expired notif snapshots)")
-        val instance = activePhysicalTransport() ?: return
+        val navBytes = BleProtocolCodec.encodeNavStateEnvelope(nextId(), navState, VisteonBleConstants.MAX_MESSAGE_BYTES)
+        val navOk = bleDualReport.overallPassed && rfcommReport.overallPassed &&
+            roundTripBlePacket(navBytes, VisteonBleConstants.DEFAULT_MTU) &&
+            roundTripBlePacket(navBytes, 247) &&
+            roundTripRfcommFrame(navBytes)
+
+        val report = IntegrationVerificationReport(
+            capabilitiesPassed = capabilitiesOk,
+            navigationPassed = navOk,
+            vehicleTelemetryPassed = vehicleOk,
+            routeGeometryPassed = routeOk,
+            mediaAndArtworkPassed = mediaArtOk,
+            notificationsPassed = notifOk,
+            commandsPassed = cmdsOk,
+            rfcommFramingPassed = rfcommReport.overallPassed && devInfoRfcommOk,
+            bleMtu23Passed = bleDualReport.navMtu23.overallPassed && devInfoBle23Ok,
+            bleMtu247Passed = bleDualReport.navMtu247.overallPassed && devInfoBle247Ok
+        )
+        val tag = if (currentTransport == VisteonTransportType.BLE_GATT) "BLE" else "RFCOMM"
+        val summary = buildString {
+            append("[FULL INTEGRATION ($tag)] ")
+            append(if (report.overallPassed) "PASS" else "FAIL")
+            append(" | Cap=${pf(report.capabilitiesPassed)}")
+            append(" Nav=${pf(report.navigationPassed)}")
+            append(" Veh=${pf(report.vehicleTelemetryPassed)}")
+            append(" Rte=${pf(report.routeGeometryPassed)}")
+            append(" Med=${pf(report.mediaAndArtworkPassed)}")
+            append(" Notif=${pf(report.notificationsPassed)}")
+            append(" Cmd=${pf(report.commandsPassed)}")
+            append(" RF=${pf(report.rfcommFramingPassed)}")
+            append(" MTU23=${pf(report.bleMtu23Passed)}")
+            append(" MTU247=${pf(report.bleMtu247Passed)}")
+        }
+        _uiState.value = _uiState.value.copy(
+            latestDeviceInfoJson = devInfoBytes?.decodeToString(),
+            integrationVerificationSummary = summary
+        )
+        appendDiagnosticLog("INT-VERIFY", summary)
+        return report
+    }
+
+    private fun pf(ok: Boolean): String = if (ok) "PASS" else "FAIL"
+
+    private fun roundTripBlePacket(payload: ByteArray, mtu: Int): Boolean {
+        val att = BlePacketFramer.computeAttPayloadSize(mtu)
+        val pkts = BlePacketFramer.fragment(nextId(), payload, att)
+        val reasm = BlePacketReassembler()
+        var decoded: ByteArray? = null
+        pkts.forEach { pkt ->
+            val res = reasm.onPacketReceived(pkt)
+            if (res is BlePacketReassembler.ReassemblyResult.Complete) decoded = res.payload
+        }
+        return decoded?.contentEquals(payload) == true
+    }
+
+    private fun roundTripRfcommFrame(payload: ByteArray): Boolean {
+        val frame = RfcommFrameCodec.encodeFrame(payload)
+        val res = RfcommFrameDecoder().feed(frame)
+        return res.errors.isEmpty() && res.frames.size == 1 && res.frames[0].contentEquals(payload)
+    }
+
+    fun buildCurrentCapabilitiesPayload(): BleDeviceInfoPayload {
+        val ui = _uiState.value
+        val vt = VisteonLocationTracker.telemetryState.value
+        val media = VisteonMediaManager.mediaState.value
+        val nav = VisteonNavigationBridge.navigationState.value
+        val appSettings = VisteonAppPreferences.settings.value
+        val isBle = ui.selectedTransport == VisteonTransportType.BLE_GATT
+        val ready = activePhysicalTransport()?.isReady == true
+        return BleProtocolCodec.buildAndroidCapabilitiesPayload(
+            deviceId = "visteon-android",
+            model = android.os.Build.MODEL ?: "AndroidHost",
+            firmwareVersion = "day6c.4-v1",
+            activeTransport = ui.selectedTransport.name,
+            maxMtu = if (isBle) ui.bleState.negotiatedMtu else null,
+            maxMessageBytes = VisteonBleConstants.MAX_MESSAGE_BYTES,
+            maxRfcommMessageBytes = VisteonClassicConstants.MAX_FRAME_PAYLOAD_BYTES,
+            maxArtworkBytes = VisteonArtworkProcessor.MAX_ARTWORK_BYTES,
+            maxRouteRawChunkBytes = if (isBle) VisteonRouteProcessor.BLE_RAW_ROUTE_CHUNK_BYTES else VisteonRouteProcessor.RFCOMM_RAW_ROUTE_CHUNK_BYTES,
+            maxArtworkRawChunkBytes = if (isBle) VisteonArtworkProcessor.BLE_RAW_CHUNK_BYTES else VisteonArtworkProcessor.RFCOMM_RAW_CHUNK_BYTES,
+            availability = BleAvailabilityPayload(
+                hasLocationPermission = vt.hasLocationPermission,
+                hasNotificationAccess = media.hasNotificationAccess,
+                isGpsAvailable = vt.isGpsAvailable,
+                isNavigationActive = nav.isNavigating,
+                isDashboardTrackingEnabled = ui.dashboardTrackingEnabled,
+                isSimulationEnabled = appSettings.simulateNavigationEnabled,
+                hasActiveMediaSession = media.isSessionActive,
+                isBluetoothReady = ready
+            )
+        )
+    }
+
+    private fun pushDeviceInfoToTransport(
+        transport: VisteonDashboardTransport,
+        caps: BleDeviceInfoPayload = buildCurrentCapabilitiesPayload()
+    ) {
+        val maxBytes = if (transport.transportType == VisteonTransportType.BLE_GATT) {
+            VisteonBleConstants.MAX_MESSAGE_BYTES
+        } else {
+            VisteonClassicConstants.MAX_FRAME_PAYLOAD_BYTES
+        }
+        val msgId = nextId()
+        val encoded = BleProtocolCodec.encodeDeviceInfoEnvelope(msgId, caps, maxBytes)
+        _uiState.value = _uiState.value.copy(latestDeviceInfoJson = encoded.decodeToString())
+        if (transport.isReady) {
+            transport.sendDeviceInfoFrame(msgId, encoded)
+        }
+    }
+
+    private fun performFullStateSync(instance: VisteonDashboardTransport, reason: String) {
+        pushDeviceInfoToTransport(instance)
         pushTelemetryToTransport(instance, VisteonNavigationBridge.navigationState.value, forceSend = true)
+        pushVehicleStateToTransport(instance, VisteonLocationTracker.telemetryState.value, forceSend = true)
+        val currentRoute = VisteonNavigationBridge.activeRoute.value
+        if (currentRoute != null) {
+            startRouteTransfer(instance, currentRoute, forceRestart = true)
+        } else {
+            pushRouteClearToTransport(instance, sessionId = null, reason = reason)
+        }
         val currentMedia = VisteonMediaManager.mediaState.value
         pushMediaToTransport(instance, currentMedia, forceSend = true)
         pushNotificationStateToTransport(instance, VisteonNotificationManager.state.value, forceSend = true)
@@ -1139,16 +1644,55 @@ object VisteonCommCoordinator : VisteonTransportCallbacks {
         }
     }
 
+    // ---- Transport Callbacks ----
+    override fun onTransportReady(transport: VisteonTransportType, deviceName: String) {
+        if (transport != _uiState.value.selectedTransport) {
+            Timber.w("Ignoring onTransportReady from inactive transport %s", transport)
+            return
+        }
+        commandDispatcher.resetSession()
+        lastSentSignature = null
+        lastSentTransitionKey = null
+        lastSentVehicleSignature = null
+        lastSentMediaSignature = null
+        lastTransferredArtworkId = null
+        lastTransferredRouteKey = null
+        lastSentNotifEventKey = null
+        lastSentNotifStateKey = null
+        hadActiveRouteOnTransport = false
+        cancelActiveArtworkTransfer(sendCancelFrame = false)
+        cancelActiveRouteTransfer(sendTerminalStatus = null)
+
+        VisteonLocationTracker.setDashboardTrackingAuthorization(
+            authorized = true,
+            enabledByUser = _uiState.value.dashboardTrackingEnabled
+        )
+
+        appendDiagnosticLog(transport.name, "Session READY: $deviceName (pushing capabilities, nav, route, vehicle, media & notif snapshots)")
+        val instance = activePhysicalTransport() ?: return
+        performFullStateSync(instance, reason = "SESSION_READY_IDLE")
+    }
+
     override fun onTransportDisconnected(transport: VisteonTransportType, reason: String) {
         if (transport == _uiState.value.selectedTransport) {
             cancelActiveArtworkTransfer(sendCancelFrame = false)
+            cancelActiveRouteTransfer(sendTerminalStatus = null)
             commandDispatcher.resetSession()
+            vehicleCoalesceJob?.cancel()
+            pendingVehicleState = null
             lastSentSignature = null
             lastSentTransitionKey = null
+            lastSentVehicleSignature = null
             lastSentMediaSignature = null
             lastTransferredArtworkId = null
+            lastTransferredRouteKey = null
+            hadActiveRouteOnTransport = false
             lastSentNotifEventKey = null
             lastSentNotifStateKey = null
+            VisteonLocationTracker.setDashboardTrackingAuthorization(
+                authorized = false,
+                enabledByUser = _uiState.value.dashboardTrackingEnabled
+            )
         }
     }
 
@@ -1209,6 +1753,177 @@ object VisteonCommCoordinator : VisteonTransportCallbacks {
             VisteonNavigationBridge.navigationState.collect { state ->
                 handleNavigationStateUpdate(state)
             }
+        }
+    }
+
+    private fun observeVehicleTelemetry() {
+        vehicleSubJob?.cancel()
+        vehicleSubJob = scope.launch {
+            VisteonLocationTracker.telemetryState.collect { vehicleState ->
+                _uiState.value = _uiState.value.copy(vehicleTelemetry = vehicleState)
+                handleVehicleStateUpdate(vehicleState)
+            }
+        }
+    }
+
+    private fun handleVehicleStateUpdate(state: VehicleTelemetryState) {
+        if (_uiState.value.liveTelemetryInspectionEnabled) {
+            updateLocalVehiclePreview(state)
+        }
+
+        val transport = activePhysicalTransport() ?: return
+        if (!transport.isReady) return
+        // During active navigation, nav_state already carries fused location/speed/accel telemetry;
+        // stream veh_state directly when outside navigation or when navigation is inactive/unavailable/stale.
+        if (state.isNavigating && state.isLocationFresh && state.isLocationValid) {
+            return
+        }
+
+        val signature = BleProtocolCodec.vehicleChangeSignature(state)
+        if (signature == lastSentVehicleSignature) return
+
+        val now = System.currentTimeMillis()
+        val minInterval = VisteonClassicConstants.TELEMETRY_MIN_INTERVAL_MS
+        val elapsed = now - lastVehicleSentTimeMs
+        val isUrgentStatusChange = state.status != VehicleTelemetryStatus.ACTIVE || !state.isNavigating
+
+        if (isUrgentStatusChange && elapsed >= 50L || elapsed >= minInterval) {
+            vehicleCoalesceJob?.cancel()
+            pendingVehicleState = null
+            pushVehicleStateToTransport(transport, state, forceSend = isUrgentStatusChange)
+        } else {
+            pendingVehicleState = state
+            if (vehicleCoalesceJob?.isActive != true) {
+                vehicleCoalesceJob = scope.launch {
+                    delay((minInterval - elapsed).coerceAtLeast(25L))
+                    val latest = pendingVehicleState ?: return@launch
+                    pendingVehicleState = null
+                    val currentTransport = activePhysicalTransport()
+                    if (currentTransport != null && currentTransport.isReady) {
+                        pushVehicleStateToTransport(currentTransport, latest, forceSend = false)
+                    }
+                }
+            }
+        }
+    }
+
+    private fun pushVehicleStateToTransport(
+        transport: VisteonDashboardTransport,
+        state: VehicleTelemetryState,
+        forceSend: Boolean
+    ) {
+        val signature = BleProtocolCodec.vehicleChangeSignature(state)
+        if (!forceSend && signature == lastSentVehicleSignature) return
+
+        val msgId = nextId()
+        val maxBytes = if (transport.transportType == VisteonTransportType.BLE_GATT) {
+            VisteonBleConstants.MAX_MESSAGE_BYTES
+        } else {
+            VisteonClassicConstants.MAX_FRAME_PAYLOAD_BYTES
+        }
+        val payload = try {
+            BleProtocolCodec.encodeVehicleStateEnvelope(msgId, state, maxBytes)
+        } catch (e: Exception) {
+            appendDiagnosticLog("VEHICLE", "Encode error: ${e.message}")
+            return
+        }
+        if (transport.sendTelemetryFrame(msgId, payload)) {
+            lastSentVehicleSignature = signature
+            lastVehicleSentTimeMs = System.currentTimeMillis()
+            _uiState.value = _uiState.value.copy(
+                latestOutgoingVehicleJson = payload.decodeToString()
+            )
+        }
+    }
+
+    private fun updateLocalVehiclePreview(state: VehicleTelemetryState) {
+        val previewId = nextMessageId.get()
+        val maxBytes = if (_uiState.value.selectedTransport == VisteonTransportType.BLE_GATT) {
+            VisteonBleConstants.MAX_MESSAGE_BYTES
+        } else {
+            VisteonClassicConstants.MAX_FRAME_PAYLOAD_BYTES
+        }
+        runCatching {
+            val bytes = BleProtocolCodec.encodeVehicleStateEnvelope(previewId, state, maxBytes)
+            _uiState.value = _uiState.value.copy(
+                latestOutgoingVehicleJson = bytes.decodeToString()
+            )
+        }
+    }
+
+    private fun observeRouteLifecycle() {
+        routeSubJob?.cancel()
+        routeSubJob = scope.launch {
+            var lastObservedRoute: PreparedRouteSnapshot? = null
+            VisteonNavigationBridge.activeRoute.collect { route ->
+                handleActiveRouteChanged(prev = lastObservedRoute, next = route)
+                lastObservedRoute = route
+            }
+        }
+    }
+
+    private fun handleActiveRouteChanged(prev: PreparedRouteSnapshot?, next: PreparedRouteSnapshot?) {
+        if (next == null) {
+            val prevSid = prev?.sessionId ?: activeRouteSnapshotForCancel?.sessionId
+            cancelActiveRouteTransfer(sendTerminalStatus = if (activeRouteTransferKey != null) "CANCELED" else null)
+            lastTransferredRouteKey = null
+            val transport = activePhysicalTransport()?.takeIf { it.isReady }
+            if (transport != null && (hadActiveRouteOnTransport || prev != null)) {
+                pushRouteClearToTransport(transport, sessionId = prevSid, reason = "NAV_ENDED_OR_CANCELED")
+            }
+            hadActiveRouteOnTransport = false
+            _uiState.value = _uiState.value.copy(
+                routeTransferProgress = RouteTransferProgress(
+                    state = if (prev != null) RouteTransferState.CLEARED else RouteTransferState.IDLE,
+                    sessionId = prevSid,
+                    routeId = prev?.routeId,
+                    revision = prev?.revision ?: 0,
+                    message = if (prev != null) "Route cleared" else "No active route"
+                )
+            )
+            return
+        }
+
+        val key = next.transferKey()
+        val transport = activePhysicalTransport()?.takeIf { it.isReady }
+        if (transport == null) {
+            val chunks = VisteonRouteProcessor.chunkRouteBytes(
+                next.utf8Bytes,
+                activeTransportCandidateChunkSize()
+            ).size
+            _uiState.value = _uiState.value.copy(
+                routeTransferProgress = RouteTransferProgress(
+                    state = RouteTransferState.IDLE,
+                    sessionId = next.sessionId,
+                    routeId = next.routeId,
+                    revision = next.revision,
+                    totalBytes = next.totalBytes,
+                    chunksSent = 0,
+                    totalChunks = chunks,
+                    routeDistanceMeters = next.totalDistanceMeters,
+                    routeDurationSeconds = next.totalDurationSeconds,
+                    message = "Prepared (${next.totalBytes} B); awaiting connection"
+                )
+            )
+            return
+        }
+
+        if (key != lastTransferredRouteKey && key != activeRouteTransferKey) {
+            val supersedeStatus = if (activeRouteTransferKey != null && prev?.sessionId == next.sessionId) {
+                "SUPERSEDED"
+            } else {
+                "CANCELED"
+            }
+            cancelActiveRouteTransfer(sendTerminalStatus = if (activeRouteTransferKey != null) supersedeStatus else null)
+            startRouteTransfer(transport, next, forceRestart = false)
+        }
+    }
+
+    private fun activeTransportCandidateChunkSize(): Int {
+        return if (_uiState.value.selectedTransport == VisteonTransportType.BLE_GATT) {
+            VisteonRouteProcessor.BLE_RAW_ROUTE_CHUNK_BYTES
+        } else {
+            VisteonRouteProcessor.RFCOMM_RAW_ROUTE_CHUNK_BYTES
         }
     }
 
@@ -1474,6 +2189,256 @@ object VisteonCommCoordinator : VisteonTransportCallbacks {
         }
     }
 
+    private suspend fun sendRouteFrameSuspending(
+        transport: VisteonDashboardTransport,
+        messageId: Int,
+        jsonBytes: ByteArray
+    ): Boolean = suspendCancellableCoroutine { cont ->
+        val resumed = AtomicBoolean(false)
+        val started = transport.sendRouteFrame(messageId, jsonBytes) { ok ->
+            if (resumed.compareAndSet(false, true) && cont.isActive) {
+                cont.resume(ok)
+            }
+        }
+        if (!started && resumed.compareAndSet(false, true) && cont.isActive) {
+            cont.resume(false)
+        }
+    }
+
+    private fun startRouteTransfer(
+        transport: VisteonDashboardTransport,
+        route: PreparedRouteSnapshot,
+        forceRestart: Boolean
+    ) {
+        val key = route.transferKey()
+        if (!forceRestart && (key == lastTransferredRouteKey || key == activeRouteTransferKey)) {
+            return
+        }
+        cancelActiveRouteTransfer(sendTerminalStatus = if (activeRouteTransferKey != null) "SUPERSEDED" else null)
+        activeRouteTransferKey = key
+        activeRouteSnapshotForCancel = route
+
+        val maxJsonBytes = if (transport.transportType == VisteonTransportType.BLE_GATT) {
+            VisteonBleConstants.MAX_MESSAGE_BYTES
+        } else {
+            VisteonClassicConstants.MAX_FRAME_PAYLOAD_BYTES
+        }
+        val rawChunkBytes = transport.maxRouteRawChunkBytes()
+        val chunks = VisteonRouteProcessor.chunkRouteBytes(route.utf8Bytes, rawChunkBytes)
+
+        routeTransferJob = scope.launch {
+            var chunksSent = 0
+            try {
+                _uiState.value = _uiState.value.copy(
+                    routeTransferProgress = RouteTransferProgress(
+                        state = RouteTransferState.IN_PROGRESS,
+                        sessionId = route.sessionId,
+                        routeId = route.routeId,
+                        revision = route.revision,
+                        totalBytes = route.totalBytes,
+                        chunksSent = 0,
+                        totalChunks = chunks.size,
+                        routeDistanceMeters = route.totalDistanceMeters,
+                        routeDurationSeconds = route.totalDurationSeconds,
+                        message = "Syncing rev ${route.revision} (${route.totalBytes} B, ${chunks.size} chunks)..."
+                    )
+                )
+
+                val metaJson = BleProtocolCodec.encodeRouteMetaEnvelope(
+                    nextId(),
+                    BleRouteMetaPayload(
+                        sessionId = route.sessionId,
+                        routeId = route.routeId,
+                        revision = route.revision,
+                        encoding = route.encoding,
+                        precision = route.precision,
+                        totalBytes = route.totalBytes,
+                        totalChunks = chunks.size,
+                        maxChunkBytes = rawChunkBytes,
+                        sha256Full = route.sha256Full,
+                        totalDistanceMeters = route.totalDistanceMeters,
+                        totalDurationSeconds = route.totalDurationSeconds,
+                        originLatitude = route.originLatitude,
+                        originLongitude = route.originLongitude,
+                        destinationLatitude = route.destinationLatitude,
+                        destinationLongitude = route.destinationLongitude,
+                        destinationName = route.destinationName,
+                        isSimulated = route.isSimulated,
+                        timestampMs = route.timestampMs
+                    ),
+                    maxJsonBytes
+                )
+                hadActiveRouteOnTransport = true
+                _uiState.value = _uiState.value.copy(latestOutgoingRouteJson = metaJson.decodeToString())
+                if (!sendRouteFrameSuspending(transport, nextId(), metaJson)) {
+                    throw IllegalStateException("Route meta send failed")
+                }
+
+                for (seq in chunks.indices) {
+                    if (!isActive || !transport.isReady || activeRouteTransferKey != key) {
+                        throw kotlinx.coroutines.CancellationException("Route superseded or disconnected")
+                    }
+                    val chunkJson = BleProtocolCodec.encodeRouteChunkEnvelope(
+                        nextId(),
+                        BleRouteChunkPayload(
+                            sessionId = route.sessionId,
+                            routeId = route.routeId,
+                            revision = route.revision,
+                            sequence = seq,
+                            totalChunks = chunks.size,
+                            dataBase64 = chunks[seq]
+                        ),
+                        maxJsonBytes
+                    )
+                    if (!sendRouteFrameSuspending(transport, nextId(), chunkJson)) {
+                        throw IllegalStateException("Route chunk $seq/${chunks.size} failed")
+                    }
+                    chunksSent++
+                    _uiState.value = _uiState.value.copy(
+                        routeTransferProgress = RouteTransferProgress(
+                            state = RouteTransferState.IN_PROGRESS,
+                            sessionId = route.sessionId,
+                            routeId = route.routeId,
+                            revision = route.revision,
+                            totalBytes = route.totalBytes,
+                            chunksSent = chunksSent,
+                            totalChunks = chunks.size,
+                            routeDistanceMeters = route.totalDistanceMeters,
+                            routeDurationSeconds = route.totalDurationSeconds,
+                            message = "Rev ${route.revision}: chunk $chunksSent/${chunks.size}"
+                        )
+                    )
+                }
+
+                val endJson = BleProtocolCodec.encodeRouteEndEnvelope(
+                    nextId(),
+                    BleRouteEndPayload(
+                        sessionId = route.sessionId,
+                        routeId = route.routeId,
+                        revision = route.revision,
+                        status = "COMPLETE",
+                        chunksSent = chunksSent,
+                        timestampMs = System.currentTimeMillis()
+                    ),
+                    maxJsonBytes
+                )
+                val completedOk = sendRouteFrameSuspending(transport, nextId(), endJson)
+                if (completedOk) {
+                    lastTransferredRouteKey = key
+                    _uiState.value = _uiState.value.copy(
+                        routeTransferProgress = RouteTransferProgress(
+                            state = RouteTransferState.COMPLETE,
+                            sessionId = route.sessionId,
+                            routeId = route.routeId,
+                            revision = route.revision,
+                            totalBytes = route.totalBytes,
+                            chunksSent = chunksSent,
+                            totalChunks = chunks.size,
+                            routeDistanceMeters = route.totalDistanceMeters,
+                            routeDurationSeconds = route.totalDurationSeconds,
+                            message = "Complete (${route.totalBytes} B, ${chunks.size} chunks)"
+                        )
+                    )
+                    appendDiagnosticLog("ROUTE", "TX route complete sid=${route.sessionId} rid=${route.routeId} rev=${route.revision} (${route.totalBytes}B)")
+                } else {
+                    throw IllegalStateException("Route end send failed")
+                }
+            } catch (_: kotlinx.coroutines.CancellationException) {
+                _uiState.value = _uiState.value.copy(
+                    routeTransferProgress = RouteTransferProgress(
+                        state = RouteTransferState.CANCELED,
+                        sessionId = route.sessionId,
+                        routeId = route.routeId,
+                        revision = route.revision,
+                        totalBytes = route.totalBytes,
+                        chunksSent = chunksSent,
+                        totalChunks = chunks.size,
+                        routeDistanceMeters = route.totalDistanceMeters,
+                        routeDurationSeconds = route.totalDurationSeconds,
+                        message = "Canceled at $chunksSent/${chunks.size}"
+                    )
+                )
+            } catch (e: Exception) {
+                _uiState.value = _uiState.value.copy(
+                    routeTransferProgress = RouteTransferProgress(
+                        state = RouteTransferState.ERROR,
+                        sessionId = route.sessionId,
+                        routeId = route.routeId,
+                        revision = route.revision,
+                        totalBytes = route.totalBytes,
+                        chunksSent = chunksSent,
+                        totalChunks = chunks.size,
+                        routeDistanceMeters = route.totalDistanceMeters,
+                        routeDurationSeconds = route.totalDurationSeconds,
+                        message = "Error: ${e.message}"
+                    )
+                )
+                appendDiagnosticLog("ROUTE", "Route transfer error: ${e.message}")
+            } finally {
+                if (activeRouteTransferKey == key) {
+                    activeRouteTransferKey = null
+                    activeRouteSnapshotForCancel = null
+                }
+            }
+        }
+    }
+
+    private fun cancelActiveRouteTransfer(sendTerminalStatus: String?) {
+        val oldKey = activeRouteTransferKey
+        val oldRoute = activeRouteSnapshotForCancel
+        activeRouteTransferKey = null
+        activeRouteSnapshotForCancel = null
+        routeTransferJob?.cancel()
+        routeTransferJob = null
+        if (sendTerminalStatus != null && oldKey != null && oldRoute != null) {
+            activePhysicalTransport()?.takeIf { it.isReady }?.let { t ->
+                val maxBytes = if (t.transportType == VisteonTransportType.BLE_GATT) {
+                    VisteonBleConstants.MAX_MESSAGE_BYTES
+                } else {
+                    VisteonClassicConstants.MAX_FRAME_PAYLOAD_BYTES
+                }
+                val endJson = BleProtocolCodec.encodeRouteEndEnvelope(
+                    nextId(),
+                    BleRouteEndPayload(
+                        sessionId = oldRoute.sessionId,
+                        routeId = oldRoute.routeId,
+                        revision = oldRoute.revision,
+                        status = sendTerminalStatus,
+                        chunksSent = 0,
+                        timestampMs = System.currentTimeMillis()
+                    ),
+                    maxBytes
+                )
+                t.sendRouteFrame(nextId(), endJson) {}
+            }
+        }
+    }
+
+    private fun pushRouteClearToTransport(
+        transport: VisteonDashboardTransport,
+        sessionId: String?,
+        reason: String
+    ) {
+        if (!transport.isReady) return
+        val maxBytes = if (transport.transportType == VisteonTransportType.BLE_GATT) {
+            VisteonBleConstants.MAX_MESSAGE_BYTES
+        } else {
+            VisteonClassicConstants.MAX_FRAME_PAYLOAD_BYTES
+        }
+        val clearJson = BleProtocolCodec.encodeRouteClearEnvelope(
+            nextId(),
+            BleRouteClearPayload(
+                sessionId = sessionId,
+                reason = reason,
+                timestampMs = System.currentTimeMillis()
+            ),
+            maxBytes
+        )
+        transport.sendRouteFrame(nextId(), clearJson) {}
+        _uiState.value = _uiState.value.copy(latestOutgoingRouteJson = clearJson.decodeToString())
+        appendDiagnosticLog("ROUTE", "TX route_clear ($reason)")
+    }
+
     private fun cancelActiveArtworkTransfer(sendCancelFrame: Boolean) {
         val oldId = activeArtworkTransferId
         activeArtworkTransferId = null
@@ -1551,7 +2516,7 @@ object VisteonCommCoordinator : VisteonTransportCallbacks {
         }
 
         val payload = try {
-            BleProtocolCodec.encodeNavStateEnvelope(msgId, state, maxBytes)
+            BleProtocolCodec.encodeNavStateEnvelope(msgId, state, maxBytes, VisteonLocationTracker.telemetryState.value)
         } catch (e: Exception) {
             appendDiagnosticLog("TELEMETRY", "Encode error: ${e.message}")
             return
@@ -1700,7 +2665,7 @@ object VisteonCommCoordinator : VisteonTransportCallbacks {
             VisteonClassicConstants.MAX_FRAME_PAYLOAD_BYTES
         }
         try {
-            val jsonBytes = BleProtocolCodec.encodeNavStateEnvelope(previewId, state, maxBytes)
+            val jsonBytes = BleProtocolCodec.encodeNavStateEnvelope(previewId, state, maxBytes, VisteonLocationTracker.telemetryState.value)
             val blePkts = if (_uiState.value.selectedTransport == VisteonTransportType.BLE_GATT && jsonBytes.size <= VisteonBleConstants.MAX_MESSAGE_BYTES) {
                 BlePacketFramer.fragment(previewId, jsonBytes, _uiState.value.bleState.attPayloadSize).size
             } else 1

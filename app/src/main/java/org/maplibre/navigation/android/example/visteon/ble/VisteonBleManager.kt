@@ -59,6 +59,10 @@ object VisteonBleManager : VisteonDashboardTransport {
         return org.maplibre.navigation.android.example.visteon.media.VisteonArtworkProcessor.BLE_RAW_CHUNK_BYTES
     }
 
+    override fun maxRouteRawChunkBytes(): Int {
+        return org.maplibre.navigation.android.example.visteon.route.VisteonRouteProcessor.BLE_RAW_ROUTE_CHUNK_BYTES
+    }
+
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val mainHandler = Handler(Looper.getMainLooper())
     private val logTimeFormat = SimpleDateFormat("HH:mm:ss.SSS", Locale.US)
@@ -677,6 +681,10 @@ object VisteonBleManager : VisteonDashboardTransport {
         )
     }
 
+    override fun sendDeviceInfoFrame(messageId: Int, jsonBytes: ByteArray): Boolean {
+        return sendAtomicTelemetryFrame(messageId, jsonBytes, BleGattOperationQueue.Priority.CONTROL, "dev_info")
+    }
+
     override fun sendMediaStateFrame(messageId: Int, jsonBytes: ByteArray): Boolean {
         return sendAtomicTelemetryFrame(messageId, jsonBytes, BleGattOperationQueue.Priority.TELEMETRY, "media")
     }
@@ -731,6 +739,32 @@ object VisteonBleManager : VisteonDashboardTransport {
     }
 
     override fun sendArtworkFrame(messageId: Int, jsonBytes: ByteArray, onComplete: (Boolean) -> Unit): Boolean {
+        return sendFragmentedCallbackFrame(
+            tagPrefix = "art",
+            priority = BleGattOperationQueue.Priority.ARTWORK,
+            messageId = messageId,
+            jsonBytes = jsonBytes,
+            onComplete = onComplete
+        )
+    }
+
+    override fun sendRouteFrame(messageId: Int, jsonBytes: ByteArray, onComplete: (Boolean) -> Unit): Boolean {
+        return sendFragmentedCallbackFrame(
+            tagPrefix = "rte",
+            priority = BleGattOperationQueue.Priority.ROUTE,
+            messageId = messageId,
+            jsonBytes = jsonBytes,
+            onComplete = onComplete
+        )
+    }
+
+    private fun sendFragmentedCallbackFrame(
+        tagPrefix: String,
+        priority: BleGattOperationQueue.Priority,
+        messageId: Int,
+        jsonBytes: ByteArray,
+        onComplete: (Boolean) -> Unit
+    ): Boolean {
         val gatt = activeGatt ?: run {
             onComplete(false)
             return false
@@ -748,7 +782,7 @@ object VisteonBleManager : VisteonDashboardTransport {
             BlePacketFramer.fragment(messageId, jsonBytes, _uiState.value.attPayloadSize)
         } catch (e: Exception) {
             incrementCounters { it.copy(txErrors = it.txErrors + 1) }
-            appendDiagnosticLog("BLE artwork fragment error: ${e.message}")
+            appendDiagnosticLog("BLE $tagPrefix fragment error: ${e.message}")
             onComplete(false)
             return false
         }
@@ -758,7 +792,7 @@ object VisteonBleManager : VisteonDashboardTransport {
         val groupItems = packets.mapIndexed { idx, packet ->
             val isLast = idx == packets.lastIndex
             BleGattOperationQueue.GroupItem(
-                tag = "art#$messageId[${idx + 1}/${packets.size}]",
+                tag = "$tagPrefix#$messageId[${idx + 1}/${packets.size}]",
                 execute = { writeCharacteristicCompat(gatt, writeChar, packet, writeType) },
                 onDone = { success ->
                     if (success) {
@@ -781,7 +815,7 @@ object VisteonBleManager : VisteonDashboardTransport {
             )
         }
         val enqueued = gattQueue.enqueueAtomicGroup(
-            priority = BleGattOperationQueue.Priority.ARTWORK,
+            priority = priority,
             groupId = messageId,
             operations = groupItems
         )
@@ -1436,7 +1470,11 @@ object VisteonBleManager : VisteonDashboardTransport {
     }
 
     private inline fun incrementCounters(transform: (BleCounters) -> BleCounters) {
-        _uiState.value = _uiState.value.copy(counters = transform(_uiState.value.counters))
+        val next = transform(_uiState.value.counters).copy(
+            queueDepth = gattQueue.pendingCount(),
+            droppedOrShedOperations = gattQueue.droppedCount()
+        )
+        _uiState.value = _uiState.value.copy(counters = next)
     }
 
     private fun appendCommandLog(entry: String) {

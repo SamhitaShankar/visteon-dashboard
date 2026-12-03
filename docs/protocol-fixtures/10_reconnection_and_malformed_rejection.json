@@ -1,0 +1,97 @@
+{
+  "scenario": "reconnection_sync_and_defensive_rejection_cases",
+  "description": "Reconnection full snapshot synchronization mid-navigation plus invalid/superseded payloads receivers must reject safely.",
+  "frames": [
+    {
+      "v": 1,
+      "id": 1,
+      "t": "dev_info",
+      "p": {
+        "device_id": "visteon-android",
+        "model": "Pixel_8_Test",
+        "fw": "day6c.4-v1",
+        "proto_v": 1,
+        "tx": "BLE_GATT",
+        "max_mtu": 247,
+        "max_msg": 1024,
+        "max_rfcomm": 4096,
+        "max_art_bytes": 24576,
+        "max_rte_chunk": 450,
+        "max_art_chunk": 450,
+        "telem_ms": 250,
+        "caps": ["nav", "route", "veh", "sim", "media", "art", "notif", "call_alert"],
+        "avail": {
+          "perm_loc": true,
+          "perm_notif": false,
+          "gps_avail": true,
+          "nav_act": true,
+          "trk_en": true,
+          "sim_en": false,
+          "media_act": false,
+          "bt_ready": true
+        },
+        "ts_ms": 1733200600000
+      }
+    },
+    {
+      "v": 1,
+      "id": 2,
+      "t": "nav_state",
+      "p": {
+        "act": true,
+        "sim": false,
+        "sid": "nav-1733200050000-2",
+        "rid": "route-rev2",
+        "rev": 2,
+        "man_id": "L0-S4:turn:left",
+        "mt": "turn",
+        "mm": "left",
+        "rd": "Briley Pkwy",
+        "ins": "Turn left onto Briley Pkwy",
+        "rtot_m": 2150.0,
+        "rtrav_m": 900.0,
+        "rprog": 0.4186,
+        "rdist_m": 1250.0,
+        "src": "REAL_GPS",
+        "mov": true,
+        "loc_stat": "ACTIVE",
+        "ts_ms": 1733200600020
+      }
+    },
+    {
+      "v": 1,
+      "id": 3,
+      "t": "route_meta",
+      "p": {
+        "sid": "nav-1733200050000-2",
+        "rid": "route-rev1",
+        "rev": 1,
+        "enc": "polyline6",
+        "prec": 6,
+        "bytes": 28,
+        "chunks": 1,
+        "chunk_bytes": 450,
+        "sha256": "deadbeef00000000000000000000000000000000000000000000000000000000",
+        "dist_m": 2400.0,
+        "dur_s": 180.0,
+        "ts_ms": 1733200040000
+      }
+    },
+    {
+      "v": 1,
+      "id": 4,
+      "t": "artwork_end",
+      "p": {
+        "art_id": "art-old",
+        "status": "CANCELED",
+        "chunks_sent": 1
+      }
+    }
+  ],
+  "expected_receiver_outcomes": [
+    "Reset duplicate id window on new session reconnect (id=1 accepted even though earlier session used id=1).",
+    "Recognize caps supported while noting perm_notif=false temporary notification access unavailable.",
+    "Reject stale route_meta rev=1 (id=3) when nav_state already established rev=2, and drop mismatched SHA-256 assemblies.",
+    "Discard any buffered artwork fragments on artwork_end status=CANCELED (id=4)."
+  ]
+}

@@ -2,6 +2,7 @@ package org.maplibre.navigation.android.example.visteon.ble
 
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import org.maplibre.navigation.android.example.visteon.location.VehicleTelemetryState
 import org.maplibre.navigation.android.example.visteon.media.MediaPlaybackState
 import org.maplibre.navigation.android.example.visteon.media.VisteonMediaState
 import org.maplibre.navigation.android.example.visteon.model.VisteonNavigationState
@@ -23,7 +24,10 @@ object BleProtocolCodec {
         ignoreUnknownKeys = true
     }
 
-    fun toNavTelemetryPayload(state: VisteonNavigationState): BleNavTelemetryPayload {
+    fun toNavTelemetryPayload(
+        state: VisteonNavigationState,
+        vehicle: VehicleTelemetryState? = null
+    ): BleNavTelemetryPayload {
         val mappedLanes = state.laneGuidance?.map { lane ->
             BleLanePayload(
                 indications = lane.indications,
@@ -32,12 +36,19 @@ object BleProtocolCodec {
                 validIndication = lane.validIndication
             )
         }
+        val activeVehicle = vehicle?.takeIf { it.isLocationValid }
+        val resolvedSpeedMps = activeVehicle?.speedMps ?: state.currentSpeedKmh?.div(3.6f)
+        val resolvedSpeedKmh = activeVehicle?.speedKmh ?: state.currentSpeedKmh
         return BleNavTelemetryPayload(
             isNavigating = state.isNavigating,
             isSimulated = state.isSimulated,
+            sessionId = state.sessionId,
+            routeId = state.routeId,
+            routeRevision = state.routeRevision.takeIf { it > 0 },
             destinationName = state.destinationName,
             destinationLatitude = state.destinationLatitude,
             destinationLongitude = state.destinationLongitude,
+            maneuverId = state.maneuverId,
             maneuverType = state.maneuverTypeRaw ?: state.maneuverType?.text,
             maneuverModifier = state.maneuverModifierRaw ?: state.maneuverModifier?.text,
             roundaboutExitNumber = state.roundaboutExitNumber,
@@ -49,16 +60,29 @@ object BleProtocolCodec {
             isVoiceMuted = state.isVoiceMuted,
             stepDistanceRemainingMeters = state.stepDistanceRemainingMeters,
             formattedStepDistance = state.formattedStepDistance,
+            routeTotalDistanceMeters = state.routeTotalDistanceMeters,
+            routeDistanceTraveledMeters = state.routeDistanceTraveledMeters,
+            routeProgressFraction = state.routeProgressFraction,
             routeDistanceRemainingMeters = state.routeDistanceRemainingMeters,
             formattedRouteDistance = state.formattedRouteDistance,
             routeDurationRemainingSeconds = state.routeDurationRemainingSeconds,
             formattedRouteDuration = state.formattedRouteDuration,
             estimatedArrivalTimestampMs = state.estimatedArrivalTimestampMs,
             formattedEta = state.formattedEstimatedArrivalTime,
-            currentLatitude = state.currentLatitude,
-            currentLongitude = state.currentLongitude,
-            currentBearing = state.currentBearing,
-            currentSpeedKmh = state.currentSpeedKmh,
+            currentLatitude = activeVehicle?.latitude ?: state.currentLatitude,
+            currentLongitude = activeVehicle?.longitude ?: state.currentLongitude,
+            currentBearing = activeVehicle?.bearingDegrees ?: state.currentBearing,
+            currentSpeedKmh = resolvedSpeedKmh,
+            currentSpeedMps = resolvedSpeedMps,
+            longitudinalAccelerationMps2 = activeVehicle?.longitudinalAccelerationMps2,
+            horizontalAccuracyMeters = activeVehicle?.horizontalAccuracyMeters,
+            locationSource = vehicle?.locationSource?.wireValue,
+            isMoving = vehicle?.isMoving,
+            locationStatus = vehicle?.status?.wireValue,
+            fixTimestampMs = activeVehicle?.fixTimestampMs,
+            speedLimitKmh = state.speedLimitKmh ?: vehicle?.speedLimitKmh,
+            speedLimitSource = (if (state.speedLimitSource.wireValue != "UNKNOWN") state.speedLimitSource else vehicle?.speedLimitSource ?: state.speedLimitSource).wireValue,
+            isSpeedLimitValid = if (state.speedLimitKmh != null) state.isSpeedLimitValid else vehicle?.isSpeedLimitValid,
             timestampMs = state.timestampMs
         )
     }
@@ -69,11 +93,16 @@ object BleProtocolCodec {
     fun changeSignature(state: VisteonNavigationState): String {
         val roundedStep = state.stepDistanceRemainingMeters?.let { Math.round(it * 10.0) }
         val roundedRoute = state.routeDistanceRemainingMeters?.let { Math.round(it) }
+        val roundedTraveled = state.routeDistanceTraveledMeters?.let { Math.round(it) }
         val roundedDur = state.routeDurationRemainingSeconds?.let { Math.round(it) }
         return listOf(
             state.isNavigating,
             state.isSimulated,
+            state.sessionId,
+            state.routeId,
+            state.routeRevision,
             state.destinationName,
+            state.maneuverId,
             state.maneuverTypeRaw ?: state.maneuverType?.text,
             state.maneuverModifierRaw ?: state.maneuverModifier?.text,
             state.roundaboutExitNumber,
@@ -84,28 +113,203 @@ object BleProtocolCodec {
             state.hasArrived,
             state.isVoiceMuted,
             roundedStep,
+            roundedTraveled,
             roundedRoute,
             roundedDur,
             state.formattedEstimatedArrivalTime,
             state.currentLatitude?.let { Math.round(it * 100000.0) },
             state.currentLongitude?.let { Math.round(it * 100000.0) },
             state.currentBearing?.let { Math.round(it) },
-            state.currentSpeedKmh?.let { Math.round(it * 10f) }
+            state.currentSpeedKmh?.let { Math.round(it * 10f) },
+            state.speedLimitKmh?.let { Math.round(it) },
+            state.speedLimitSource.wireValue,
+            state.isSpeedLimitValid
         ).joinToString("|")
     }
 
     fun encodeNavStateEnvelope(
         messageId: Int,
         state: VisteonNavigationState,
-        maxMessageBytes: Int = VisteonBleConstants.MAX_MESSAGE_BYTES
+        maxMessageBytes: Int = VisteonBleConstants.MAX_MESSAGE_BYTES,
+        vehicle: VehicleTelemetryState? = null
     ): ByteArray {
         val envelope = BleNavEnvelope(
             version = VisteonBleConstants.PROTOCOL_VERSION,
             messageId = messageId,
             type = BleMessageType.NAV_STATE,
-            payload = toNavTelemetryPayload(state)
+            payload = toNavTelemetryPayload(state, vehicle)
         )
         return encodeBoundedJson(json.encodeToString(envelope), maxMessageBytes)
+    }
+
+    fun toVehicleTelemetryPayload(state: VehicleTelemetryState): BleVehicleTelemetryPayload {
+        return BleVehicleTelemetryPayload(
+            trackingMode = state.trackingMode.wireValue,
+            status = state.status.wireValue,
+            locationSource = state.locationSource.wireValue,
+            hasLocationPermission = state.hasLocationPermission,
+            isGpsAvailable = state.isGpsAvailable,
+            isLocationValid = state.isLocationValid,
+            isLocationFresh = state.isLocationFresh,
+            isMoving = state.isMoving,
+            isNavigating = state.isNavigating,
+            sessionId = state.sessionId,
+            routeId = state.routeId,
+            routeRevision = state.routeRevision.takeIf { it > 0 },
+            routeTotalDistanceMeters = state.routeTotalDistanceMeters,
+            routeDistanceTraveledMeters = state.routeDistanceTraveledMeters,
+            routeDistanceRemainingMeters = state.routeDistanceRemainingMeters,
+            routeProgressFraction = state.routeProgressFraction,
+            latitude = state.latitude,
+            longitude = state.longitude,
+            speedMps = state.speedMps,
+            speedKmh = state.speedKmh,
+            longitudinalAccelerationMps2 = state.longitudinalAccelerationMps2,
+            bearingDegrees = state.bearingDegrees,
+            horizontalAccuracyMeters = state.horizontalAccuracyMeters,
+            speedAccuracyMps = state.speedAccuracyMps,
+            bearingAccuracyDegrees = state.bearingAccuracyDegrees,
+            fixTimestampMs = state.fixTimestampMs,
+            sampleAgeMs = state.sampleAgeMs,
+            speedLimitKmh = state.speedLimitKmh,
+            speedLimitSource = state.speedLimitSource.wireValue,
+            isSpeedLimitValid = state.isSpeedLimitValid,
+            updateTimestampMs = state.updateTimestampMs
+        )
+    }
+
+    fun vehicleChangeSignature(state: VehicleTelemetryState): String {
+        return listOf(
+            state.trackingMode.name,
+            state.status.name,
+            state.locationSource.name,
+            state.hasLocationPermission,
+            state.isGpsAvailable,
+            state.isLocationValid,
+            state.isLocationFresh,
+            state.isMoving,
+            state.isNavigating,
+            state.sessionId,
+            state.routeId,
+            state.routeRevision,
+            state.latitude?.let { Math.round(it * 1_000_000.0) },
+            state.longitude?.let { Math.round(it * 1_000_000.0) },
+            state.speedMps?.let { Math.round(it * 10f) },
+            state.longitudinalAccelerationMps2?.let { Math.round(it * 10f) },
+            state.bearingDegrees?.let { Math.round(it) },
+            state.horizontalAccuracyMeters?.let { Math.round(it) },
+            state.speedLimitKmh?.let { Math.round(it) },
+            state.speedLimitSource.wireValue,
+            state.isSpeedLimitValid
+        ).joinToString("|")
+    }
+
+    fun encodeVehicleStateEnvelope(
+        messageId: Int,
+        state: VehicleTelemetryState,
+        maxMessageBytes: Int = VisteonBleConstants.MAX_MESSAGE_BYTES
+    ): ByteArray {
+        val envelope = BleVehicleTelemetryEnvelope(
+            version = VisteonBleConstants.PROTOCOL_VERSION,
+            messageId = messageId,
+            type = BleMessageType.VEHICLE_STATE,
+            payload = toVehicleTelemetryPayload(state)
+        )
+        return encodeBoundedJson(json.encodeToString(envelope), maxMessageBytes)
+    }
+
+    fun encodeDeviceInfoEnvelope(
+        messageId: Int,
+        payload: BleDeviceInfoPayload,
+        maxMessageBytes: Int = VisteonBleConstants.MAX_MESSAGE_BYTES
+    ): ByteArray {
+        val envelope = BleDeviceInfoEnvelope(
+            version = VisteonBleConstants.PROTOCOL_VERSION,
+            messageId = messageId,
+            type = BleMessageType.DEVICE_INFO,
+            payload = payload
+        )
+        return encodeBoundedJson(json.encodeToString(envelope), maxMessageBytes)
+    }
+
+    fun buildAndroidCapabilitiesPayload(
+        deviceId: String? = null,
+        model: String = "VisteonAndroidHost",
+        firmwareVersion: String = "6C.4",
+        activeTransport: String? = null,
+        maxMtu: Int? = null,
+        maxMessageBytes: Int = VisteonBleConstants.MAX_MESSAGE_BYTES,
+        maxRfcommMessageBytes: Int = 4096,
+        maxArtworkBytes: Int = 24 * 1024,
+        maxRouteRawChunkBytes: Int = 450,
+        maxArtworkRawChunkBytes: Int = 450,
+        availability: BleAvailabilityPayload = BleAvailabilityPayload(),
+        timestampMs: Long = System.currentTimeMillis()
+    ): BleDeviceInfoPayload {
+        return BleDeviceInfoPayload(
+            deviceId = deviceId,
+            model = model,
+            firmwareVersion = firmwareVersion,
+            protocolVersion = VisteonBleConstants.PROTOCOL_VERSION,
+            activeTransport = activeTransport,
+            maxMtu = maxMtu,
+            maxMessageBytes = maxMessageBytes,
+            maxRfcommMessageBytes = maxRfcommMessageBytes,
+            maxArtworkBytes = maxArtworkBytes,
+            maxRouteRawChunkBytes = maxRouteRawChunkBytes,
+            maxArtworkRawChunkBytes = maxArtworkRawChunkBytes,
+            telemetryIntervalMs = VisteonBleConstants.TELEMETRY_MIN_INTERVAL_MS,
+            capabilities = listOf(
+                "nav",
+                "route",
+                "veh",
+                "sim",
+                "sim_scenarios",
+                "media",
+                "art",
+                "notif",
+                "call_alert"
+            ),
+            supportedMessageTypes = listOf(
+                BleMessageType.DEVICE_INFO,
+                BleMessageType.NAV_STATE,
+                BleMessageType.VEHICLE_STATE,
+                BleMessageType.ROUTE_META,
+                BleMessageType.ROUTE_CHUNK,
+                BleMessageType.ROUTE_END,
+                BleMessageType.ROUTE_CLEAR,
+                BleMessageType.MEDIA_STATE,
+                BleMessageType.ARTWORK_META,
+                BleMessageType.ARTWORK_CHUNK,
+                BleMessageType.ARTWORK_END,
+                BleMessageType.NOTIF_EVENT,
+                BleMessageType.NOTIF_STATE,
+                BleMessageType.COMMAND_RESULT
+            ),
+            supportedCommands = listOf(
+                BleCommandName.PING,
+                BleCommandName.GET_CAPABILITIES,
+                BleCommandName.GET_SYNC,
+                BleCommandName.GET_NAV,
+                BleCommandName.GET_ROUTE,
+                BleCommandName.GET_VEHICLE,
+                BleCommandName.MUTE_NAV,
+                BleCommandName.UNMUTE_NAV,
+                BleCommandName.STOP_NAV,
+                BleCommandName.MEDIA_PLAY,
+                BleCommandName.MEDIA_PAUSE,
+                BleCommandName.MEDIA_NEXT,
+                BleCommandName.MEDIA_PREV,
+                BleCommandName.MEDIA_SEEK,
+                BleCommandName.MEDIA_GET_STATE,
+                BleCommandName.MEDIA_VOLUME_UP,
+                BleCommandName.MEDIA_VOLUME_DOWN,
+                BleCommandName.MEDIA_SET_VOLUME
+            ),
+            reservedCommands = BleCommandName.RESERVED_CALL_COMMANDS.toList(),
+            availability = availability,
+            timestampMs = timestampMs
+        )
     }
 
     fun encodeCommandEnvelope(
@@ -249,6 +453,62 @@ object BleProtocolCodec {
             messageId = messageId,
             type = BleMessageType.ARTWORK_END,
             payload = end
+        )
+        return encodeBoundedJson(json.encodeToString(envelope), maxMessageBytes)
+    }
+
+    fun encodeRouteMetaEnvelope(
+        messageId: Int,
+        meta: BleRouteMetaPayload,
+        maxMessageBytes: Int = VisteonBleConstants.MAX_MESSAGE_BYTES
+    ): ByteArray {
+        val envelope = BleRouteMetaEnvelope(
+            version = VisteonBleConstants.PROTOCOL_VERSION,
+            messageId = messageId,
+            type = BleMessageType.ROUTE_META,
+            payload = meta
+        )
+        return encodeBoundedJson(json.encodeToString(envelope), maxMessageBytes)
+    }
+
+    fun encodeRouteChunkEnvelope(
+        messageId: Int,
+        chunk: BleRouteChunkPayload,
+        maxMessageBytes: Int = VisteonBleConstants.MAX_MESSAGE_BYTES
+    ): ByteArray {
+        val envelope = BleRouteChunkEnvelope(
+            version = VisteonBleConstants.PROTOCOL_VERSION,
+            messageId = messageId,
+            type = BleMessageType.ROUTE_CHUNK,
+            payload = chunk
+        )
+        return encodeBoundedJson(json.encodeToString(envelope), maxMessageBytes)
+    }
+
+    fun encodeRouteEndEnvelope(
+        messageId: Int,
+        end: BleRouteEndPayload,
+        maxMessageBytes: Int = VisteonBleConstants.MAX_MESSAGE_BYTES
+    ): ByteArray {
+        val envelope = BleRouteEndEnvelope(
+            version = VisteonBleConstants.PROTOCOL_VERSION,
+            messageId = messageId,
+            type = BleMessageType.ROUTE_END,
+            payload = end
+        )
+        return encodeBoundedJson(json.encodeToString(envelope), maxMessageBytes)
+    }
+
+    fun encodeRouteClearEnvelope(
+        messageId: Int,
+        clear: BleRouteClearPayload,
+        maxMessageBytes: Int = VisteonBleConstants.MAX_MESSAGE_BYTES
+    ): ByteArray {
+        val envelope = BleRouteClearEnvelope(
+            version = VisteonBleConstants.PROTOCOL_VERSION,
+            messageId = messageId,
+            type = BleMessageType.ROUTE_CLEAR,
+            payload = clear
         )
         return encodeBoundedJson(json.encodeToString(envelope), maxMessageBytes)
     }

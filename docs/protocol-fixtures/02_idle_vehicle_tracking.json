@@ -1,0 +1,104 @@
+{
+  "scenario": "idle_vehicle_tracking_and_degradation",
+  "description": "Continuous dashboard GPS tracking without navigation transitioning from stationary -> moving -> GPS unavailable -> stale.",
+  "frames": [
+    {
+      "v": 1,
+      "id": 10,
+      "t": "veh_state",
+      "p": {
+        "trk": "DASHBOARD_TRACKING_REAL_GPS",
+        "stat": "ACTIVE",
+        "src": "REAL_GPS",
+        "perm": true,
+        "gps": true,
+        "vld": true,
+        "frsh": true,
+        "mov": false,
+        "nav": false,
+        "lat": 12.9716,
+        "lon": 77.59456,
+        "spd_mps": 0.0,
+        "spd_kmh": 0.0,
+        "acc_mps2": 0.0,
+        "brg": 90.0,
+        "hacc_m": 4.5,
+        "fix_ms": 1733200010000,
+        "age_ms": 100,
+        "ts_ms": 1733200010100
+      }
+    },
+    {
+      "v": 1,
+      "id": 11,
+      "t": "veh_state",
+      "p": {
+        "trk": "DASHBOARD_TRACKING_REAL_GPS",
+        "stat": "ACTIVE",
+        "src": "REAL_GPS",
+        "perm": true,
+        "gps": true,
+        "vld": true,
+        "frsh": true,
+        "mov": true,
+        "nav": false,
+        "lat": 12.97205,
+        "lon": 77.5961,
+        "spd_mps": 12.5,
+        "spd_kmh": 45.0,
+        "acc_mps2": 1.35,
+        "brg": 73.0,
+        "hacc_m": 3.8,
+        "fix_ms": 1733200012000,
+        "age_ms": 60,
+        "ts_ms": 1733200012060
+      }
+    },
+    {
+      "v": 1,
+      "id": 12,
+      "t": "veh_state",
+      "p": {
+        "trk": "DASHBOARD_TRACKING_REAL_GPS",
+        "stat": "STALE",
+        "src": "REAL_GPS",
+        "perm": true,
+        "gps": true,
+        "vld": true,
+        "frsh": false,
+        "mov": false,
+        "nav": false,
+        "lat": 12.97205,
+        "lon": 77.5961,
+        "spd_mps": 0.0,
+        "spd_kmh": 0.0,
+        "acc_mps2": null,
+        "hacc_m": 5.0,
+        "fix_ms": 1733200012000,
+        "age_ms": 6200,
+        "ts_ms": 1733200018200
+      }
+    },
+    {
+      "v": 1,
+      "id": 13,
+      "t": "veh_state",
+      "p": {
+        "trk": "DASHBOARD_TRACKING_REAL_GPS",
+        "stat": "UNAVAILABLE",
+        "src": "NONE",
+        "perm": true,
+        "gps": false,
+        "vld": false,
+        "frsh": false,
+        "nav": false,
+        "ts_ms": 1733200020000
+      }
+    }
+  ],
+  "expected_receiver_outcomes": [
+    "Render speedometer 0 -> 45.0 km/h and positive throttle +1.35 m/s^2 on frame id=11.",
+    "Show degraded/stale GPS badge when stat=STALE and frsh=false without extrapolating speed.",
+    "Clear speed/coordinates and show 'GPS Unavailable' when stat=UNAVAILABLE."
+  ]
+}

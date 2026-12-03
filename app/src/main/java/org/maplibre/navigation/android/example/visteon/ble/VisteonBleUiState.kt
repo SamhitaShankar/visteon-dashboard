@@ -33,7 +33,9 @@ data class BleCounters(
     val rxMalformedOrRejected: Long = 0L,
     val duplicateOrUnauthorizedDropped: Long = 0L,
     val reconnectCount: Long = 0L,
-    val loopbackRuns: Long = 0L
+    val loopbackRuns: Long = 0L,
+    val queueDepth: Int = 0,
+    val droppedOrShedOperations: Long = 0L
 )
 
 data class VisteonBleUiState(

@@ -34,6 +34,10 @@ import org.maplibre.navigation.android.example.visteon.comm.DashboardConnectionS
 import org.maplibre.navigation.android.example.visteon.comm.VisteonCommCoordinator
 import org.maplibre.navigation.android.example.visteon.comm.VisteonCommUiState
 import org.maplibre.navigation.android.example.visteon.comm.VisteonTransportType
+import org.maplibre.navigation.android.example.visteon.location.SimDrivingMode
+import org.maplibre.navigation.android.example.visteon.location.VariableSimulationSnapshot
+import org.maplibre.navigation.android.example.visteon.location.VehicleTelemetryState
+import org.maplibre.navigation.android.example.visteon.location.VehicleTelemetryStatus
 import org.maplibre.navigation.android.example.visteon.media.ArtworkTransferState
 import org.maplibre.navigation.android.example.visteon.media.MediaPlaybackState
 import org.maplibre.navigation.android.example.visteon.media.VisteonMediaManager
@@ -195,6 +199,51 @@ class VisteonBleDiagnosticsController(
                 val report = VisteonCommCoordinator.runBleProtocolVerificationSuite()
                 Toast.makeText(context, "BLE Nav Protocol (MTU 23 & 247): ${if (report?.overallPassed == true) "PASS" else "FAIL"}", Toast.LENGTH_SHORT).show()
             }
+        }
+        binding.btnNavDiagVerifyRouteLoop.setOnClickListener {
+            val ok = VisteonCommCoordinator.runRouteLoopbackVerification()
+            Toast.makeText(context, "Route Loopback: ${if (ok) "PASS" else "FAIL"}", Toast.LENGTH_SHORT).show()
+        }
+        binding.switchDevDashboardTracking.setOnCheckedChangeListener { _, checked ->
+            if (!isUpdatingNavDevUi) {
+                VisteonCommCoordinator.setDashboardTrackingEnabled(checked)
+            }
+        }
+        binding.seekNavSimTargetSpeed.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
+                if (fromUser && !isUpdatingNavDevUi) {
+                    VisteonNavigationBridge.simSetTargetSpeedKmh(progress.toFloat())
+                }
+            }
+            override fun onStartTrackingTouch(seekBar: SeekBar?) = Unit
+            override fun onStopTrackingTouch(seekBar: SeekBar?) = Unit
+        })
+        binding.btnNavSimAuto.setOnClickListener { VisteonNavigationBridge.simSetAutoProfile() }
+        binding.btnNavSimAccel.setOnClickListener { VisteonNavigationBridge.simAccelerate(15f) }
+        binding.btnNavSimBrake.setOnClickListener { VisteonNavigationBridge.simBrake(15f) }
+        binding.btnNavSimCruise.setOnClickListener { VisteonNavigationBridge.simCruise() }
+        binding.btnNavSimStop.setOnClickListener { VisteonNavigationBridge.simStop() }
+        binding.btnNavSimReset.setOnClickListener { VisteonNavigationBridge.simReset() }
+        binding.seekNavSimSpeedLimit.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
+                if (fromUser && !isUpdatingNavDevUi) {
+                    val limit = if (progress < 20) null else progress.toFloat()
+                    VisteonNavigationBridge.simSetSimulatedSpeedLimitKmh(limit)
+                }
+            }
+            override fun onStartTrackingTouch(seekBar: SeekBar?) = Unit
+            override fun onStopTrackingTouch(seekBar: SeekBar?) = Unit
+        })
+        binding.btnNavSimOverspeed.setOnClickListener { VisteonNavigationBridge.simTriggerOverspeed() }
+        binding.btnNavSimHarshBrake.setOnClickListener { VisteonNavigationBridge.simTriggerHarshBraking() }
+        binding.btnNavSimHarshAccel.setOnClickListener { VisteonNavigationBridge.simTriggerHarshAcceleration() }
+        binding.btnNavSimStopGo.setOnClickListener { VisteonNavigationBridge.simTriggerStopAndGo() }
+        binding.btnNavSimGpsLoss.setOnClickListener { VisteonNavigationBridge.simTriggerGpsLossAndRecovery() }
+        binding.btnNavSimNormal.setOnClickListener { VisteonNavigationBridge.simReturnToNormalDriving() }
+        binding.btnNavSimResetScenarios.setOnClickListener { VisteonNavigationBridge.simResetAllScenarios() }
+        binding.btnNavDiagVerifyVehicleLoop.setOnClickListener {
+            val ok = VisteonCommCoordinator.runVehicleTelemetryLoopbackVerification()
+            Toast.makeText(context, "Vehicle Loopback: ${if (ok) "PASS" else "FAIL"}", Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -384,6 +433,15 @@ class VisteonBleDiagnosticsController(
                 Toast.makeText(context, "BLE Protocol Test (MTU 23 & 247): $label", Toast.LENGTH_SHORT).show()
             }
         }
+
+        binding.btnRunFullIntegrationVerify.setOnClickListener {
+            val report = VisteonCommCoordinator.runConsolidatedIntegrationVerification()
+            Toast.makeText(
+                context,
+                "Full Integration Verify: ${if (report.overallPassed) "PASS" else "FAIL"}",
+                Toast.LENGTH_SHORT
+            ).show()
+        }
     }
 
     private fun setupMediaDiagnosticsControls() {
@@ -486,6 +544,11 @@ class VisteonBleDiagnosticsController(
                     }
                 }
                 launch {
+                    VisteonNavigationBridge.simulationSnapshot.collect { simSnapshot ->
+                        renderVehicleTelemetryPanel(VisteonCommCoordinator.uiState.value, simSnapshot)
+                    }
+                }
+                launch {
                     VisteonAppPreferences.settings.collect { appSettings ->
                         isUpdatingNavDevUi = true
                         try {
@@ -552,6 +615,31 @@ class VisteonBleDiagnosticsController(
             append("Updated:      ${timeFmt.format(Date(nav.timestampMs))}")
         }
         binding.btnNavDiagSimOffRoute.isEnabled = nav.isNavigating && nav.isSimulated
+        val currentUi = VisteonCommCoordinator.uiState.value
+        renderRouteTransferPanel(nav, currentUi)
+        renderVehicleTelemetryPanel(currentUi, VisteonNavigationBridge.simulationSnapshot.value)
+    }
+
+    private fun renderRouteTransferPanel(nav: VisteonNavigationState, ui: VisteonCommUiState) {
+        val rp = ui.routeTransferProgress
+        val sid = nav.sessionId ?: rp.sessionId ?: "--"
+        val rid = nav.routeId ?: rp.routeId ?: "--"
+        val rev = nav.routeRevision.takeIf { it > 0 } ?: rp.revision
+        val progressPct = nav.routeProgressFraction?.let { String.format(Locale.US, "%.1f%%", it * 100f) } ?: "--"
+        val traveled = nav.routeDistanceTraveledMeters?.let { String.format(Locale.US, "%.0f m", it) } ?: "--"
+        val totalDist = (nav.routeTotalDistanceMeters ?: rp.routeDistanceMeters)?.let {
+            String.format(Locale.US, "%.0f m", it)
+        } ?: "--"
+        val loopLine = ui.routeLoopbackSummary ?: "Route loopback: not run"
+
+        binding.tvNavRouteTransferStatus.text = buildString {
+            appendLine("Session:  $sid")
+            appendLine("Route:    $rid | Rev=$rev | ${rp.encoding} (prec=${rp.precision})")
+            appendLine("Geometry: ${rp.totalBytes} B | Chunks=${rp.chunksSent}/${rp.totalChunks} | ${rp.state.name}")
+            appendLine("Progress: $progressPct ($traveled / $totalDist)")
+            appendLine("Status:   ${rp.message}")
+            append("Verify:   $loopLine")
+        }
     }
 
     private fun renderState(ui: VisteonCommUiState) {
@@ -600,11 +688,116 @@ class VisteonBleDiagnosticsController(
         binding.tvTelemetryHeader.text = "Latest Outgoing Navigation Payload ($txSourceTag | $frameInfo)"
         binding.tvLatestTelemetryJson.text = ui.latestOutgoingTelemetryJson ?: "(none yet)"
 
+        renderRouteTransferPanel(VisteonNavigationBridge.navigationState.value, ui)
+        renderVehicleTelemetryPanel(ui, VisteonNavigationBridge.simulationSnapshot.value)
         renderMediaPanel(ui)
         renderNotificationPanel(ui)
 
         binding.tvCommandLogs.text = if (ui.commandLogs.isEmpty()) "(none)" else ui.commandLogs.asReversed().joinToString("\n")
         binding.tvDiagnosticLogs.text = if (ui.diagnosticLogs.isEmpty()) "(none)" else ui.diagnosticLogs.asReversed().joinToString("\n")
+
+        binding.tvTransportStatsSummary.text = if (isClassic) {
+            val c = ui.classicState.counters
+            "RFCOMM Stats: TX=${c.txMessages} RX=${c.rxMessages} | Q=${c.queueDepth} Coal/Drop=${c.coalescedOrDroppedTelemetry} Err=${c.txErrors + c.rxErrors + c.malformedFrames} Reconn=${c.reconnectAttempts} | Rte=${ui.routeTransferProgress.chunksSent}/${ui.routeTransferProgress.totalChunks} Art=${ui.artworkTransferProgress.chunksSent}/${ui.artworkTransferProgress.totalChunks} | PingRTT=--"
+        } else {
+            val b = ui.bleState.counters
+            "BLE Stats: TX=${b.txMessages}(${b.txPackets}pkt) RX=${b.rxCommands} | Q=${b.queueDepth} Shed=${b.droppedOrShedOperations} Err=${b.txErrors + b.rxMalformedOrRejected} Reconn=${b.reconnectCount} | Rte=${ui.routeTransferProgress.chunksSent}/${ui.routeTransferProgress.totalChunks} Art=${ui.artworkTransferProgress.chunksSent}/${ui.artworkTransferProgress.totalChunks} | PingRTT=--"
+        }
+        binding.tvFullIntegrationSummary.text = ui.integrationVerificationSummary ?: "Full Integration Verify: not run"
+    }
+
+    private fun renderVehicleTelemetryPanel(ui: VisteonCommUiState, sim: VariableSimulationSnapshot) {
+        val vt: VehicleTelemetryState = ui.vehicleTelemetry
+        val nav = VisteonNavigationBridge.navigationState.value
+        val isSimActive = nav.isNavigating && nav.isSimulated
+
+        isUpdatingNavDevUi = true
+        try {
+            if (binding.switchDevDashboardTracking.isChecked != ui.dashboardTrackingEnabled) {
+                binding.switchDevDashboardTracking.isChecked = ui.dashboardTrackingEnabled
+            }
+            val desiredSeek = sim.targetSpeedKmh.toInt().coerceIn(0, 120)
+            if (!binding.seekNavSimTargetSpeed.isPressed && binding.seekNavSimTargetSpeed.progress != desiredSeek) {
+                binding.seekNavSimTargetSpeed.progress = desiredSeek
+            }
+            val desiredLimitSeek = (sim.simulatedSpeedLimitKmh ?: 0f).toInt().coerceIn(0, 120)
+            if (!binding.seekNavSimSpeedLimit.isPressed && binding.seekNavSimSpeedLimit.progress != desiredLimitSeek) {
+                binding.seekNavSimSpeedLimit.progress = desiredLimitSeek
+            }
+        } finally {
+            isUpdatingNavDevUi = false
+        }
+
+        binding.seekNavSimTargetSpeed.isEnabled = isSimActive
+        binding.btnNavSimAuto.isEnabled = isSimActive
+        binding.btnNavSimAccel.isEnabled = isSimActive
+        binding.btnNavSimBrake.isEnabled = isSimActive
+        binding.btnNavSimCruise.isEnabled = isSimActive
+        binding.btnNavSimStop.isEnabled = isSimActive
+        binding.btnNavSimReset.isEnabled = isSimActive
+        binding.seekNavSimSpeedLimit.isEnabled = isSimActive
+        binding.btnNavSimOverspeed.isEnabled = isSimActive
+        binding.btnNavSimHarshBrake.isEnabled = isSimActive
+        binding.btnNavSimHarshAccel.isEnabled = isSimActive
+        binding.btnNavSimStopGo.isEnabled = isSimActive
+        binding.btnNavSimGpsLoss.isEnabled = isSimActive
+        binding.btnNavSimNormal.isEnabled = isSimActive
+        binding.btnNavSimResetScenarios.isEnabled = isSimActive
+
+        val coordText = if (vt.latitude != null && vt.longitude != null) {
+            String.format(Locale.US, "%.6f, %.6f", vt.latitude, vt.longitude)
+        } else {
+            "--"
+        }
+        val spdText = vt.speedKmh?.let { kmh ->
+            val mps = vt.speedMps ?: 0f
+            String.format(Locale.US, "%.1f km/h (%.2f m/s)", kmh, mps)
+        } ?: "--"
+        val accelText = vt.longitudinalAccelerationMps2?.let {
+            String.format(Locale.US, "%+.2f m/s²", it)
+        } ?: "--"
+        val accText = vt.horizontalAccuracyMeters?.let { String.format(Locale.US, "±%.1f m", it) } ?: "--"
+        val brgText = vt.bearingDegrees?.let { String.format(Locale.US, "%.0f°", it) } ?: "--"
+        val freshnessText = when (vt.status) {
+            VehicleTelemetryStatus.ACTIVE -> "ACTIVE (${vt.sampleAgeMs ?: 0L} ms)"
+            else -> vt.status.name
+        }
+        val loopLine = ui.vehicleLoopbackSummary ?: "Vehicle loopback: not run"
+
+        val slimDesc = nav.speedLimitKmh?.let { String.format(Locale.US, "%.0f km/h (%s)", it, nav.speedLimitSource.wireValue) }
+            ?: "UNKNOWN (${nav.speedLimitSource.wireValue})"
+
+        binding.tvNavVehicleTelemetryStatus.text = buildString {
+            appendLine("Source: ${vt.locationSource.name} | Mode: ${vt.trackingMode.name}")
+            appendLine("Status: $freshnessText | Acc: $accText | Moving: ${vt.isMoving}")
+            appendLine("Coords: $coordText | Brg: $brgText")
+            appendLine("Motion: Speed $spdText | Accel $accelText")
+            appendLine("SpeedLimit: $slimDesc | Scenario: ${sim.activeScenario.displayName}")
+            append("Verify: $loopLine")
+        }
+
+        binding.tvNavSimSpeedLimitLabel.text = if (isSimActive) {
+            sim.simulatedSpeedLimitKmh?.let { lim ->
+                String.format(Locale.US, "Simulated Speed Limit: %.0f km/h (SIMULATED)", lim)
+            } ?: "Simulated Speed Limit: UNKNOWN (<20 = disabled)"
+        } else {
+            "Simulated Speed Limit: Available only during active Developer simulation"
+        }
+
+        binding.tvNavSimTargetLabel.text = if (isSimActive) {
+            String.format(
+                Locale.US,
+                "Sim: %s (%s) | Target: %.0f km/h",
+                sim.phaseLabel,
+                sim.mode.displayName,
+                sim.targetSpeedKmh
+            )
+        } else {
+            "Simulator: Enable 'Simulate Route Guidance' and start navigation"
+        }
+
+        binding.tvNavVehicleJsonPreview.text = ui.latestOutgoingVehicleJson
+            ?: "veh_state JSON: (no vehicle payload encoded yet)"
     }
 
     private fun renderMediaPanel(ui: VisteonCommUiState) {

@@ -1,5 +1,6 @@
 package org.maplibre.navigation.android.example.visteon.model
 
+import org.maplibre.navigation.android.example.visteon.location.SpeedLimitSource
 import org.maplibre.navigation.core.models.ManeuverModifier
 import org.maplibre.navigation.core.models.StepManeuver
 
@@ -19,7 +20,13 @@ data class VisteonNavigationState(
     val isNavigating: Boolean = false,
     val isSimulated: Boolean = false,
 
+    // Authoritative Session & Route Identity
+    val sessionId: String? = null,
+    val routeId: String? = null,
+    val routeRevision: Int = 0,
+
     // Maneuver Information
+    val maneuverId: String? = null,
     val maneuverType: StepManeuver.Type? = null,
     val maneuverModifier: ManeuverModifier.Type? = null,
     val maneuverTypeRaw: String? = null,
@@ -39,6 +46,10 @@ data class VisteonNavigationState(
     val formattedStepDistance: String? = null,
 
     // Total Route Metrics
+    val routeTotalDistanceMeters: Double? = null,
+    val routeTotalDurationSeconds: Double? = null,
+    val routeDistanceTraveledMeters: Double? = null,
+    val routeProgressFraction: Float? = null,
     val routeDistanceRemainingMeters: Double? = null,
     val formattedRouteDistance: String? = null,
     val routeDurationRemainingSeconds: Double? = null,
@@ -52,7 +63,14 @@ data class VisteonNavigationState(
     val currentBearing: Float? = null,
     val currentSpeedKmh: Float? = null,
 
-    // Destination Telemetry
+    // Speed Limit Telemetry
+    val speedLimitKmh: Float? = null,
+    val speedLimitSource: SpeedLimitSource = SpeedLimitSource.UNKNOWN,
+    val isSpeedLimitValid: Boolean = false,
+
+    // Origin & Destination Telemetry
+    val originLatitude: Double? = null,
+    val originLongitude: Double? = null,
     val destinationName: String? = null,
     val destinationLatitude: Double? = null,
     val destinationLongitude: Double? = null,

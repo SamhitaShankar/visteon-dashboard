@@ -171,7 +171,7 @@ data class IntegrationVerificationReport(
 }
 
 data class VisteonCommUiState(
-    val selectedTransport: VisteonTransportType = VisteonTransportType.BLUETOOTH_CLASSIC_RFCOMM,
+    val selectedTransport: VisteonTransportType = VisteonTransportType.BLE_GATT,
     val isBluetoothAdapterAvailable: Boolean = false,
     val isBluetoothEnabled: Boolean = false,
     val hasPermissions: Boolean = false,
@@ -509,7 +509,11 @@ object VisteonCommCoordinator : VisteonTransportCallbacks {
             )
         }
 
-        val isClassic = ui.selectedTransport == VisteonTransportType.BLUETOOTH_CLASSIC_RFCOMM
+        val isClassic = ui.selectedTransport == VisteonTransportType.BLUETOOTH_CLASSIC_RFCOMM &&
+            ui.bleState.connectionState != BleConnectionState.READY &&
+            ui.bleState.connectionState != BleConnectionState.CONNECTING &&
+            ui.bleState.connectionState != BleConnectionState.DISCOVERING &&
+            ui.bleState.connectionState != BleConnectionState.RECONNECTING
         return if (isClassic) {
             val cs = ui.classicState
             when (cs.connectionState) {
@@ -600,7 +604,11 @@ object VisteonCommCoordinator : VisteonTransportCallbacks {
             )
         }
 
-        val isClassic = ui.selectedTransport == VisteonTransportType.BLUETOOTH_CLASSIC_RFCOMM
+        val isClassic = ui.selectedTransport == VisteonTransportType.BLUETOOTH_CLASSIC_RFCOMM &&
+            ui.bleState.connectionState != BleConnectionState.READY &&
+            ui.bleState.connectionState != BleConnectionState.CONNECTING &&
+            ui.bleState.connectionState != BleConnectionState.DISCOVERING &&
+            ui.bleState.connectionState != BleConnectionState.RECONNECTING
         return if (isClassic) {
             val cs = ui.classicState
             val addr = cs.selectedDeviceAddress
@@ -753,7 +761,11 @@ object VisteonCommCoordinator : VisteonTransportCallbacks {
             return emptyList()
         }
 
-        val isClassic = ui.selectedTransport == VisteonTransportType.BLUETOOTH_CLASSIC_RFCOMM
+        val isClassic = ui.selectedTransport == VisteonTransportType.BLUETOOTH_CLASSIC_RFCOMM &&
+            ui.bleState.connectionState != BleConnectionState.READY &&
+            ui.bleState.connectionState != BleConnectionState.CONNECTING &&
+            ui.bleState.connectionState != BleConnectionState.DISCOVERING &&
+            ui.bleState.connectionState != BleConnectionState.RECONNECTING
         return if (isClassic) {
             val cs = ui.classicState
             val pairedMap = cs.pairedDevices.associateBy { it.address.uppercase() }

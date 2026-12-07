@@ -226,7 +226,8 @@ class VisteonConnectionActivity : AppCompatActivity() {
             !ui.isBluetoothAdapterAvailable -> "Bluetooth hardware unavailable"
             !ui.hasPermissions -> "Permissions required"
             !ui.isBluetoothEnabled -> "Disabled — turn on Bluetooth"
-            else -> "Enabled • Ready to connect"
+            isClassic -> "Classic Bluetooth • Ready to connect"
+            else -> "Bluetooth Low Energy • Ready to connect"
         }
 
         if (!ui.hasPermissions || (!ui.isBluetoothEnabled && ui.isBluetoothAdapterAvailable)) {

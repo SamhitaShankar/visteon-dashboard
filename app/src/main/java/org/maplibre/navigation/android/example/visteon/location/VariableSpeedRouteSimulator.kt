@@ -686,7 +686,7 @@ class VariableSpeedRouteSimulator(
     companion object {
         const val PROVIDER_NAME = "VisteonVarSim"
         const val DEFAULT_MAX_ACCEL_MPS2 = 2.6f
-        const val DEFAULT_MAX_BRAKE_MPS2 = 4.2f
+        const val DEFAULT_MAX_BRAKE_MPS2 = 2.4f
         const val DEFAULT_MAX_SPEED_MPS = 36.11f // 130 km/h
         const val DEFAULT_TICK_MS = 250L // ~4 Hz smooth dashboard animation
         const val DEFAULT_SIM_SPEED_LIMIT_KMH = 60f

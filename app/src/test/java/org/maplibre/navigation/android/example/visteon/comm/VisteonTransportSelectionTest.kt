@@ -8,9 +8,9 @@ import org.maplibre.navigation.android.example.visteon.ble.VisteonBleDiagnostics
 class VisteonTransportSelectionTest {
 
     @Test
-    fun `initial default transport is Bluetooth Classic RFCOMM`() {
+    fun `initial default transport is BLE GATT`() {
         assertEquals(
-            VisteonTransportType.BLUETOOTH_CLASSIC_RFCOMM,
+            VisteonTransportType.BLE_GATT,
             VisteonCommUiState().selectedTransport
         )
     }

@@ -83,7 +83,11 @@ object VisteonBleManager : VisteonDashboardTransport {
     private var navSubscriptionJob: Job? = null
     private var scanTimeoutJob: Job? = null
     private var reconnectJob: Job? = null
+    private var recoveryJob: Job? = null
     private var telemetryCoalesceJob: Job? = null
+
+    private var gattCacheRecoveryAttempt: Int = 0
+    private var readyDispatchedForConnection: Boolean = false
 
     private var activeGatt: BluetoothGatt? = null
     private var telemetryWriteChar: BluetoothGattCharacteristic? = null
@@ -437,8 +441,12 @@ object VisteonBleManager : VisteonDashboardTransport {
     override fun disconnect(manual: Boolean) {
         manualDisconnectRequested = manual
         hasEstablishedSession = false
+        gattCacheRecoveryAttempt = 0
+        readyDispatchedForConnection = false
         reconnectJob?.cancel()
         reconnectJob = null
+        recoveryJob?.cancel()
+        recoveryJob = null
         stopScan()
         closeActiveGatt()
 
@@ -938,9 +946,15 @@ object VisteonBleManager : VisteonDashboardTransport {
         )
     }
 
-    private fun connectInternal(address: String, displayName: String) {
+    private fun connectInternal(address: String, displayName: String, resetRecoveryCounter: Boolean = true) {
         val ctx = appContext ?: return
         val adapter = BlePermissionHelper.getBluetoothAdapter(ctx) ?: return
+        recoveryJob?.cancel()
+        recoveryJob = null
+        if (resetRecoveryCounter) {
+            gattCacheRecoveryAttempt = 0
+        }
+        readyDispatchedForConnection = false
         closeActiveGatt()
 
         val device: BluetoothDevice = try {
@@ -1057,6 +1071,10 @@ object VisteonBleManager : VisteonDashboardTransport {
 
     private val gattCallback = object : BluetoothGattCallback() {
         override fun onConnectionStateChange(gatt: BluetoothGatt, status: Int, newState: Int) {
+            if (!BleGattRecoveryPolicy.shouldAcceptCallback(gatt, activeGatt)) {
+                appendDiagnosticLog("Ignoring onConnectionStateChange from obsolete GATT instance")
+                return
+            }
             if (status != BluetoothGatt.GATT_SUCCESS && newState != BluetoothProfile.STATE_CONNECTED) {
                 appendDiagnosticLog("GATT link error status=$status newState=$newState")
                 handleUnexpectedDisconnect("GATT status $status")
@@ -1098,6 +1116,7 @@ object VisteonBleManager : VisteonDashboardTransport {
         }
 
         override fun onMtuChanged(gatt: BluetoothGatt, mtu: Int, status: Int) {
+            if (!BleGattRecoveryPolicy.shouldAcceptCallback(gatt, activeGatt)) return
             val effectiveMtu = if (status == BluetoothGatt.GATT_SUCCESS && mtu >= VisteonBleConstants.DEFAULT_MTU) {
                 mtu
             } else {
@@ -1113,6 +1132,10 @@ object VisteonBleManager : VisteonDashboardTransport {
         }
 
         override fun onServicesDiscovered(gatt: BluetoothGatt, status: Int) {
+            if (!BleGattRecoveryPolicy.shouldAcceptCallback(gatt, activeGatt)) {
+                appendDiagnosticLog("Ignoring onServicesDiscovered from obsolete GATT instance")
+                return
+            }
             val ok = status == BluetoothGatt.GATT_SUCCESS
             gattQueue.onOperationCompleted(ok, "discoverServices status=$status")
             if (!ok) {
@@ -1157,12 +1180,29 @@ object VisteonBleManager : VisteonDashboardTransport {
             subscribeToCommandNotifications(gatt, commandNotifyChar!!)
         }
 
+        override fun onServiceChanged(gatt: BluetoothGatt) {
+            if (!BleGattRecoveryPolicy.shouldAcceptCallback(gatt, activeGatt) || manualDisconnectRequested) {
+                return
+            }
+            appendDiagnosticLog("GATT Service Changed received; clearing cached handles and rediscovering")
+            gattQueue.clear()
+            discoverServicesStep(gatt)
+        }
+
         override fun onDescriptorWrite(gatt: BluetoothGatt, descriptor: BluetoothGattDescriptor, status: Int) {
+            if (!BleGattRecoveryPolicy.shouldAcceptCallback(gatt, activeGatt)) {
+                appendDiagnosticLog("Ignoring onDescriptorWrite from obsolete GATT instance")
+                return
+            }
             val ok = status == BluetoothGatt.GATT_SUCCESS
             gattQueue.onOperationCompleted(ok, "CCCD write status=$status")
             if (!ok) {
                 appendDiagnosticLog("CCCD notification subscription failed (status=$status)")
-                handleUnexpectedDisconnect("CCCD write failed")
+                if (BleGattRecoveryPolicy.isInvalidHandleStatus(status)) {
+                    attemptGattCacheRecovery(gatt, "CCCD invalid handle status=$status")
+                } else {
+                    handleUnexpectedDisconnect("CCCD write failed (status=$status)")
+                }
                 return
             }
             appendDiagnosticLog("Subscribed to Dashboard command notifications")
@@ -1173,7 +1213,17 @@ object VisteonBleManager : VisteonDashboardTransport {
                     tag = "readDeviceInfo",
                     priority = BleGattOperationQueue.Priority.CONTROL,
                     execute = { gatt.readCharacteristic(infoChar) },
-                    onDone = { markConnectionReady(gatt) }
+                    onDone = { success ->
+                        if (BleGattRecoveryPolicy.shouldCompleteReadyOnReadDone(
+                                readSuccess = success,
+                                callbackGattId = gatt,
+                                activeGattId = activeGatt,
+                                manualDisconnectRequested = manualDisconnectRequested
+                            )
+                        ) {
+                            markConnectionReady(gatt)
+                        }
+                    }
                 )
             } else {
                 markConnectionReady(gatt)
@@ -1182,6 +1232,7 @@ object VisteonBleManager : VisteonDashboardTransport {
 
         @Deprecated("Deprecated in API 33")
         override fun onCharacteristicRead(gatt: BluetoothGatt, characteristic: BluetoothGattCharacteristic, status: Int) {
+            if (!BleGattRecoveryPolicy.shouldAcceptCallback(gatt, activeGatt)) return
             val value = characteristic.value ?: ByteArray(0)
             handleDeviceInfoRead(characteristic, value, status)
         }
@@ -1192,16 +1243,19 @@ object VisteonBleManager : VisteonDashboardTransport {
             value: ByteArray,
             status: Int
         ) {
+            if (!BleGattRecoveryPolicy.shouldAcceptCallback(gatt, activeGatt)) return
             handleDeviceInfoRead(characteristic, value, status)
         }
 
         override fun onCharacteristicWrite(gatt: BluetoothGatt, characteristic: BluetoothGattCharacteristic, status: Int) {
+            if (!BleGattRecoveryPolicy.shouldAcceptCallback(gatt, activeGatt)) return
             val ok = status == BluetoothGatt.GATT_SUCCESS
             gattQueue.onOperationCompleted(ok, "charWrite ${characteristic.uuid} status=$status")
         }
 
         @Deprecated("Deprecated in API 33")
         override fun onCharacteristicChanged(gatt: BluetoothGatt, characteristic: BluetoothGattCharacteristic) {
+            if (!BleGattRecoveryPolicy.shouldAcceptCallback(gatt, activeGatt)) return
             val value = characteristic.value ?: return
             handleIncomingCommandNotification(gatt, characteristic, value)
         }
@@ -1211,11 +1265,83 @@ object VisteonBleManager : VisteonDashboardTransport {
             characteristic: BluetoothGattCharacteristic,
             value: ByteArray
         ) {
+            if (!BleGattRecoveryPolicy.shouldAcceptCallback(gatt, activeGatt)) return
             handleIncomingCommandNotification(gatt, characteristic, value)
         }
     }
 
+    private fun clearCachedCharacteristicRefs() {
+        telemetryWriteChar = null
+        commandNotifyChar = null
+        commandResultWriteChar = null
+        deviceInfoReadChar = null
+    }
+
+    @Suppress("DiscouragedPrivateApi")
+    private fun tryRefreshDeviceCache(gatt: BluetoothGatt): Boolean {
+        return try {
+            val refreshMethod = gatt.javaClass.getMethod("refresh")
+            (refreshMethod.invoke(gatt) as? Boolean) == true
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
+    private fun attemptGattCacheRecovery(gatt: BluetoothGatt, reason: String) {
+        val action = BleGattRecoveryPolicy.nextRecoveryAction(
+            attemptCountSoFar = gattCacheRecoveryAttempt,
+            manualDisconnectRequested = manualDisconnectRequested
+        )
+        when (action) {
+            BleGattRecoveryPolicy.RecoveryAction.CANCELLED -> {
+                appendDiagnosticLog("GATT cache recovery cancelled due to manual disconnect")
+            }
+            BleGattRecoveryPolicy.RecoveryAction.REDISCOVER_SERVICES -> {
+                gattCacheRecoveryAttempt++
+                val refreshed = tryRefreshDeviceCache(gatt)
+                appendDiagnosticLog(
+                    "GATT cache recovery #1 (rediscover, gattRefresh=$refreshed) for $reason"
+                )
+                _uiState.value = _uiState.value.copy(
+                    connectionState = BleConnectionState.DISCOVERING,
+                    lastStatusBanner = "Refreshing GATT services..."
+                )
+                gattQueue.clear()
+                discoverServicesStep(gatt)
+            }
+            BleGattRecoveryPolicy.RecoveryAction.RECONNECT_CLEAN -> {
+                gattCacheRecoveryAttempt++
+                val addr = targetDeviceAddress
+                val name = targetDeviceName ?: addr
+                if (addr == null) {
+                    handleUnexpectedDisconnect("$reason (missing target address)")
+                    return
+                }
+                appendDiagnosticLog("GATT cache recovery #2 (clean bond-preserving reconnect) for $reason")
+                _uiState.value = _uiState.value.copy(
+                    connectionState = BleConnectionState.RECONNECTING,
+                    lastStatusBanner = "Recovering GATT session..."
+                )
+                closeActiveGatt()
+                recoveryJob?.cancel()
+                recoveryJob = scope.launch {
+                    delay(500L)
+                    if (!manualDisconnectRequested && targetDeviceAddress == addr) {
+                        connectInternal(addr, name ?: addr, resetRecoveryCounter = false)
+                    }
+                }
+            }
+            BleGattRecoveryPolicy.RecoveryAction.EXHAUSTED -> {
+                appendDiagnosticLog(
+                    "GATT cache recovery exhausted after ${BleGattRecoveryPolicy.MAX_RECOVERY_ATTEMPTS} attempts ($reason)"
+                )
+                handleUnexpectedDisconnect("CCCD invalid handle (recovery exhausted)")
+            }
+        }
+    }
+
     private fun discoverServicesStep(gatt: BluetoothGatt) {
+        clearCachedCharacteristicRefs()
         gattQueue.enqueue(
             tag = "discoverServices",
             priority = BleGattOperationQueue.Priority.CONTROL,
@@ -1274,6 +1400,7 @@ object VisteonBleManager : VisteonDashboardTransport {
         val deviceName = targetDeviceName ?: gatt.device?.address ?: "Visteon Dashboard"
         val deviceAddr = gatt.device?.address?.uppercase() ?: targetDeviceAddress
         hasEstablishedSession = true
+        gattCacheRecoveryAttempt = 0
 
         _uiState.value = _uiState.value.copy(
             connectionState = BleConnectionState.READY,
@@ -1286,7 +1413,8 @@ object VisteonBleManager : VisteonDashboardTransport {
         appContext?.let { VisteonBleService.start(it, "BLE: $deviceName") }
 
         val cb = transportCallbacks
-        if (cb != null) {
+        if (cb != null && BleGattRecoveryPolicy.shouldDispatchTransportReady(readyDispatchedForConnection)) {
+            readyDispatchedForConnection = true
             cb.onTransportReady(transportType, deviceName)
         } else {
             // Standalone fallback when not coordinator-managed

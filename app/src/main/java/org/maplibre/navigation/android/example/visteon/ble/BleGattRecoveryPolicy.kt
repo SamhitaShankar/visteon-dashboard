@@ -7,7 +7,10 @@ package org.maplibre.navigation.android.example.visteon.ble
 object BleGattRecoveryPolicy {
 
     const val GATT_INVALID_HANDLE = 1
+    const val GATT_WRITE_NOT_PERMITTED = 3
+    const val GATT_UNLIKELY_ERROR = 14
     const val MAX_RECOVERY_ATTEMPTS = 2
+    const val MAX_DEVICE_INFO_READ_RETRIES = 1
 
     enum class RecoveryAction {
         REDISCOVER_SERVICES,
@@ -16,7 +19,18 @@ object BleGattRecoveryPolicy {
         CANCELLED
     }
 
+    enum class DeviceInfoFailureAction {
+        COMPLETE_READY,
+        RETRY_READ,
+        RECOVER_INVALID_HANDLE,
+        FAIL_DISCONNECT,
+        IGNORE
+    }
+
     fun isInvalidHandleStatus(status: Int): Boolean = status == GATT_INVALID_HANDLE
+
+    fun isStaleCccdWriteStatus(status: Int): Boolean =
+        status == GATT_INVALID_HANDLE || status == GATT_UNLIKELY_ERROR || status == GATT_WRITE_NOT_PERMITTED
 
     fun nextRecoveryAction(
         attemptCountSoFar: Int,
@@ -47,5 +61,28 @@ object BleGattRecoveryPolicy {
         return readSuccess &&
             !manualDisconnectRequested &&
             shouldAcceptCallback(callbackGattId, activeGattId)
+    }
+
+    fun resolveDeviceInfoReadOutcome(
+        readStatus: Int?,
+        retriesSoFar: Int,
+        callbackGattId: Any?,
+        activeGattId: Any?,
+        manualDisconnectRequested: Boolean
+    ): DeviceInfoFailureAction {
+        if (manualDisconnectRequested || !shouldAcceptCallback(callbackGattId, activeGattId)) {
+            return DeviceInfoFailureAction.IGNORE
+        }
+        if (readStatus == 0) {
+            return DeviceInfoFailureAction.COMPLETE_READY
+        }
+        if (readStatus == GATT_INVALID_HANDLE) {
+            return DeviceInfoFailureAction.RECOVER_INVALID_HANDLE
+        }
+        return if (retriesSoFar < MAX_DEVICE_INFO_READ_RETRIES) {
+            DeviceInfoFailureAction.RETRY_READ
+        } else {
+            DeviceInfoFailureAction.FAIL_DISCONNECT
+        }
     }
 }

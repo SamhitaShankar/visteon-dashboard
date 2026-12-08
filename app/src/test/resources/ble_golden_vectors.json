@@ -1,0 +1,90 @@
+{
+  "version": 1,
+  "uuids": {
+    "service": "7a540001-5649-5354-454f-4e424c450001",
+    "telemetry_write": "7a540002-5649-5354-454f-4e424c450001",
+    "command_notify": "7a540003-5649-5354-454f-4e424c450001",
+    "command_result_write": "7a540004-5649-5354-454f-4e424c450001",
+    "device_info_read": "7a540005-5649-5354-454f-4e424c450001",
+    "cccd": "00002902-0000-1000-8000-00805f9b34fb"
+  },
+  "mtu_att_payload_cases": [
+    { "mtu": 23, "expected_att_payload": 20 },
+    { "mtu": 185, "expected_att_payload": 182 },
+    { "mtu": 247, "expected_att_payload": 244 },
+    { "mtu": 517, "expected_att_payload": 512 }
+  ],
+  "golden_frames": [
+    {
+      "name": "single_chunk_ping_cmd_mtu247",
+      "message_id": 65535,
+      "att_payload_size": 244,
+      "json": "{\"v\":1,\"id\":65535,\"t\":\"cmd\",\"p\":{\"cmd\":\"PING\",\"args\":{}}}",
+      "expected_packets_hex": [
+        "01ffff0001037b2276223a312c226964223a36353533352c2274223a22636d64222c2270223a7b22636d64223a2250494e47222c2261726773223a7b7d7d7d"
+      ]
+    },
+    {
+      "name": "multi_chunk_ping_cmd_mtu23",
+      "message_id": 1,
+      "att_payload_size": 20,
+      "json": "{\"v\":1,\"id\":1,\"t\":\"cmd\",\"p\":{\"cmd\":\"PING\",\"args\":{}}}",
+      "expected_chunk_count": 4,
+      "expected_packets_hex": [
+        "0100010004017b2276223a312c226964223a312c",
+        "0100010104002274223a22636d64222c2270223a",
+        "0100010204007b22636d64223a2250494e47222c",
+        "0100010304022261726773223a7b7d7d7d"
+      ],
+      "out_of_order_indices": [2, 0, 3, 1]
+    }
+  ],
+  "invalid_packets_hex": [
+    { "name": "too_short", "hex": "0100010001" },
+    { "name": "bad_version", "hex": "0200010001037b7d" },
+    { "name": "zero_msg_id", "hex": "0100000001037b7d" },
+    { "name": "zero_chunk_count", "hex": "0100010000037b7d" },
+    { "name": "idx_oob", "hex": "0100010101037b7d" },
+    { "name": "missing_start_flag", "hex": "0100010001027b7d" },
+    { "name": "missing_end_flag", "hex": "0100010001017b7d" }
+  ],
+  "duplicate_and_conflicting_cases": {
+    "duplicate_inflight_chunk": {
+      "message_id": 10,
+      "packet0_hex": "01000a0004017b2276223a312c226964223a3130",
+      "packet0_duplicate_hex": "01000a0004017b2276223a312c226964223a3130"
+    },
+    "duplicate_completed_message": {
+      "message_id": 11,
+      "packet_hex": "01000b0001037b2276223a317d"
+    },
+    "conflicting_chunk_count": {
+      "message_id": 12,
+      "packet0_hex": "01000c0004017b227622",
+      "packet1_conflict_hex": "01000c0103003a317d"
+    }
+  },
+  "interleaved_and_rollover_messages": {
+    "att_payload_size": 20,
+    "messages": [
+      { "message_id": 65534, "json": "{\"v\":1,\"t\":\"veh_state\",\"p\":{\"spd_kmh\":30}}" },
+      { "message_id": 65535, "json": "{\"v\":1,\"t\":\"veh_state\",\"p\":{\"spd_kmh\":40}}" },
+      { "message_id": 1, "json": "{\"v\":1,\"t\":\"veh_state\",\"p\":{\"spd_kmh\":50}}" },
+      { "message_id": 2, "json": "{\"v\":1,\"t\":\"veh_state\",\"p\":{\"spd_kmh\":60}}" }
+    ]
+  },
+  "max_message_boundary": {
+    "max_message_bytes": 1024,
+    "att_payload_size": 20,
+    "expected_chunks_for_max_at_mtu23": 74
+  },
+  "reassembly_expiration": {
+    "message_id": 42,
+    "timeout_ms": 5000,
+    "t0_ms": 1000,
+    "t_expired_ms": 6001,
+    "chunk0_hex": "01002a0002017b2276223a312c",
+    "chunk1_hex": "01002a010202226f6b223a317d",
+    "fresh_complete_hex": "01002a0001037b226f6b223a317d"
+  }
+}

@@ -62,4 +62,35 @@ class BleGattRecoveryPolicyTest {
         assertFalse(BleGattRecoveryPolicy.shouldCompleteReadyOnReadDone(true, stale, current, false))
         assertFalse(BleGattRecoveryPolicy.shouldCompleteReadyOnReadDone(true, current, current, true))
     }
+
+    @Test
+    fun `resolves DeviceInfo read failure outcomes without hanging in DISCOVERING`() {
+        val current = Any()
+        val stale = Any()
+
+        assertEquals(
+            BleGattRecoveryPolicy.DeviceInfoFailureAction.COMPLETE_READY,
+            BleGattRecoveryPolicy.resolveDeviceInfoReadOutcome(0, 0, current, current, false)
+        )
+        assertEquals(
+            BleGattRecoveryPolicy.DeviceInfoFailureAction.RETRY_READ,
+            BleGattRecoveryPolicy.resolveDeviceInfoReadOutcome(133, 0, current, current, false)
+        )
+        assertEquals(
+            BleGattRecoveryPolicy.DeviceInfoFailureAction.FAIL_DISCONNECT,
+            BleGattRecoveryPolicy.resolveDeviceInfoReadOutcome(133, 1, current, current, false)
+        )
+        assertEquals(
+            BleGattRecoveryPolicy.DeviceInfoFailureAction.RECOVER_INVALID_HANDLE,
+            BleGattRecoveryPolicy.resolveDeviceInfoReadOutcome(1, 0, current, current, false)
+        )
+        assertEquals(
+            BleGattRecoveryPolicy.DeviceInfoFailureAction.IGNORE,
+            BleGattRecoveryPolicy.resolveDeviceInfoReadOutcome(133, 0, stale, current, false)
+        )
+        assertEquals(
+            BleGattRecoveryPolicy.DeviceInfoFailureAction.IGNORE,
+            BleGattRecoveryPolicy.resolveDeviceInfoReadOutcome(133, 0, current, current, true)
+        )
+    }
 }

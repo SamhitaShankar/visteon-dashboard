@@ -86,8 +86,10 @@ class VisteonBleDiagnosticsController(
     private var isUpdatingNotifUi = false
     private var isUpdatingNavDevUi = false
     private var isTrackingSeekBar = false
+    private var isProgrammaticScroll = false
     private var observeJob: Job? = null
     private var currentCategory: DeveloperDiagnosticsCategory = initialCategory
+    private var highlightedCategory: DeveloperDiagnosticsCategory = initialCategory
 
     private val bluetoothStateReceiver = object : BroadcastReceiver() {
         override fun onReceive(ctx: Context?, intent: Intent?) {
@@ -117,11 +119,92 @@ class VisteonBleDiagnosticsController(
             onBackRequested?.invoke() ?: onCloseRequested?.invoke()
         }
 
-        binding.btnDiagCatAll.setOnClickListener { applyCategoryFilter(DeveloperDiagnosticsCategory.ALL) }
-        binding.btnDiagCatNav.setOnClickListener { applyCategoryFilter(DeveloperDiagnosticsCategory.NAVIGATION) }
-        binding.btnDiagCatBt.setOnClickListener { applyCategoryFilter(DeveloperDiagnosticsCategory.BLUETOOTH) }
-        binding.btnDiagCatMusic.setOnClickListener { applyCategoryFilter(DeveloperDiagnosticsCategory.MUSIC) }
-        binding.btnDiagCatNotif.setOnClickListener { applyCategoryFilter(DeveloperDiagnosticsCategory.NOTIFICATION) }
+        binding.btnDiagCatAll.setOnClickListener {
+            applyCategoryFilter(DeveloperDiagnosticsCategory.ALL)
+            scrollContentToTop()
+        }
+        binding.btnDiagCatNav.setOnClickListener {
+            applyCategoryFilter(DeveloperDiagnosticsCategory.NAVIGATION)
+            scrollContentToTop()
+        }
+        binding.btnDiagCatBt.setOnClickListener {
+            applyCategoryFilter(DeveloperDiagnosticsCategory.BLUETOOTH)
+            scrollContentToTop()
+        }
+        binding.btnDiagCatMusic.setOnClickListener {
+            applyCategoryFilter(DeveloperDiagnosticsCategory.MUSIC)
+            scrollContentToTop()
+        }
+        binding.btnDiagCatNotif.setOnClickListener {
+            applyCategoryFilter(DeveloperDiagnosticsCategory.NOTIFICATION)
+            scrollContentToTop()
+        }
+
+        binding.svDiagContent.setOnScrollChangeListener { _, _, scrollY, _, _ ->
+            if (isProgrammaticScroll || currentCategory != DeveloperDiagnosticsCategory.ALL) {
+                return@setOnScrollChangeListener
+            }
+            val nextHighlighted = resolveVisibleCategoryForScroll(scrollY)
+            if (nextHighlighted != highlightedCategory) {
+                updateCategoryTabHighlight(nextHighlighted)
+            }
+        }
+    }
+
+    private fun scrollContentToTop() {
+        isProgrammaticScroll = true
+        binding.svDiagContent.post {
+            binding.svDiagContent.scrollTo(0, 0)
+            binding.svDiagContent.post { isProgrammaticScroll = false }
+        }
+    }
+
+    private fun resolveVisibleCategoryForScroll(scrollY: Int): DeveloperDiagnosticsCategory {
+        if (scrollY <= 16) return DeveloperDiagnosticsCategory.ALL
+        val anchorY = scrollY + (binding.svDiagContent.height / 4).coerceAtLeast(48)
+        val sections = listOf(
+            DeveloperDiagnosticsCategory.NAVIGATION to binding.cardNavDiagnostics,
+            DeveloperDiagnosticsCategory.BLUETOOTH to binding.cardBluetoothConnection,
+            DeveloperDiagnosticsCategory.MUSIC to binding.cardMediaDiagnostics,
+            DeveloperDiagnosticsCategory.NOTIFICATION to binding.cardNotificationsDiagnostics
+        ).filter { (_, view) -> view.visibility == View.VISIBLE }
+
+        var active = DeveloperDiagnosticsCategory.ALL
+        for ((cat, view) in sections) {
+            if (view.top <= anchorY) {
+                active = cat
+            }
+        }
+        return active
+    }
+
+    private fun updateCategoryTabHighlight(target: DeveloperDiagnosticsCategory) {
+        highlightedCategory = target
+        val activeBg = ContextCompat.getColor(context, R.color.visteon_accent_purple)
+        val inactiveBg = Color.TRANSPARENT
+        val activeText = ContextCompat.getColor(context, R.color.white)
+        val inactiveText = ContextCompat.getColor(context, R.color.visteon_text_primary)
+        val pillMap = listOf(
+            binding.btnDiagCatAll to DeveloperDiagnosticsCategory.ALL,
+            binding.btnDiagCatNav to DeveloperDiagnosticsCategory.NAVIGATION,
+            binding.btnDiagCatBt to DeveloperDiagnosticsCategory.BLUETOOTH,
+            binding.btnDiagCatMusic to DeveloperDiagnosticsCategory.MUSIC,
+            binding.btnDiagCatNotif to DeveloperDiagnosticsCategory.NOTIFICATION
+        )
+        var selectedBtn: View? = null
+        pillMap.forEach { (btn, cat) ->
+            val selected = cat == highlightedCategory
+            btn.setBackgroundColor(if (selected) activeBg else inactiveBg)
+            btn.setTextColor(if (selected) activeText else inactiveText)
+            if (selected) selectedBtn = btn
+        }
+        selectedBtn?.let { btn ->
+            binding.hsvDiagCategories.post {
+                val targetX = (btn.left - (binding.hsvDiagCategories.width - btn.width) / 2)
+                    .coerceAtLeast(0)
+                binding.hsvDiagCategories.smoothScrollTo(targetX, 0)
+            }
+        }
     }
 
     private fun applyCategoryFilter(category: DeveloperDiagnosticsCategory) {
@@ -146,22 +229,7 @@ class VisteonBleDiagnosticsController(
         binding.btnBackDiagnostics.visibility = if (plan.showBackButton && onBackRequested != null) View.VISIBLE else View.GONE
         binding.btnCloseDiagnostics.visibility = if (plan.showCloseButton && onCloseRequested != null) View.VISIBLE else View.GONE
 
-        val activeBg = ContextCompat.getColor(context, R.color.visteon_accent_purple)
-        val inactiveBg = Color.TRANSPARENT
-        val activeText = ContextCompat.getColor(context, R.color.white)
-        val inactiveText = ContextCompat.getColor(context, R.color.visteon_text_primary)
-        val pillMap = listOf(
-            binding.btnDiagCatAll to DeveloperDiagnosticsCategory.ALL,
-            binding.btnDiagCatNav to DeveloperDiagnosticsCategory.NAVIGATION,
-            binding.btnDiagCatBt to DeveloperDiagnosticsCategory.BLUETOOTH,
-            binding.btnDiagCatMusic to DeveloperDiagnosticsCategory.MUSIC,
-            binding.btnDiagCatNotif to DeveloperDiagnosticsCategory.NOTIFICATION
-        )
-        pillMap.forEach { (btn, cat) ->
-            val selected = cat == currentCategory
-            btn.setBackgroundColor(if (selected) activeBg else inactiveBg)
-            btn.setTextColor(if (selected) activeText else inactiveText)
-        }
+        updateCategoryTabHighlight(currentCategory)
 
         binding.cardNavDiagnostics.visibility = if (plan.showNavDiagnostics) View.VISIBLE else View.GONE
         binding.cardNavTelemetryJson.visibility = if (plan.showNavTelemetryJson) View.VISIBLE else View.GONE

@@ -99,6 +99,21 @@ object VisteonBleManager : VisteonDashboardTransport {
     private var deviceInfoReadChar: BluetoothGattCharacteristic? = null
 
     private var activeScanner: BluetoothLeScanner? = null
+
+    @Volatile
+    private var pendingAdapterOnReconnectAddress: String? = null
+
+    @Volatile
+    private var pendingAdapterOnReconnectName: String? = null
+
+    @Volatile
+    private var waitingForCommandChannelProbe: Boolean = false
+
+    @Volatile
+    private var commandChannelVerifyAttempt: Int = 0
+
+    private var commandChannelVerifyJob: Job? = null
+
     private val discoveredDevices = LinkedHashMap<String, BleScanDevice>()
 
     private val reassembler = BlePacketReassembler()
@@ -259,16 +274,32 @@ object VisteonBleManager : VisteonDashboardTransport {
             BluetoothAdapter.STATE_OFF -> {
                 val hadLink = _uiState.value.connectionState != BleConnectionState.DISCONNECTED ||
                     _uiState.value.isScanning ||
-                    activeGatt != null
+                    activeGatt != null ||
+                    targetDeviceAddress != null
+                val resumeAddr = if (!manualDisconnectRequested && hadLink) targetDeviceAddress else null
+                val resumeName = if (resumeAddr != null) (targetDeviceName ?: resumeAddr) else null
+                val canAutoResume = resumeAddr != null && isAddressBonded(resumeAddr)
+                if (manualDisconnectRequested) {
+                    pendingAdapterOnReconnectAddress = null
+                    pendingAdapterOnReconnectName = null
+                } else if (canAutoResume) {
+                    pendingAdapterOnReconnectAddress = resumeAddr
+                    pendingAdapterOnReconnectName = resumeName
+                }
+
                 hasEstablishedSession = false
+                waitingForCommandChannelProbe = false
+                commandChannelVerifyJob?.cancel()
+                commandChannelVerifyJob = null
                 stopScan()
                 synchronized(discoveredDevices) {
                     discoveredDevices.clear()
                 }
                 if (hadLink) {
-                    manualDisconnectRequested = true
                     reconnectJob?.cancel()
                     reconnectJob = null
+                    recoveryJob?.cancel()
+                    recoveryJob = null
                     closeActiveGatt()
                     targetDeviceAddress = null
                     targetDeviceName = null
@@ -291,7 +322,10 @@ object VisteonBleManager : VisteonDashboardTransport {
                     attPayloadSize = VisteonBleConstants.MIN_ATT_PAYLOAD_BYTES,
                     lastStatusBanner = "Bluetooth adapter turned OFF"
                 )
-                appendDiagnosticLog("Bluetooth adapter state -> OFF (cleaned up scan/GATT)")
+                appendDiagnosticLog(
+                    if (canAutoResume) "Bluetooth adapter -> OFF (saved bonded target $resumeAddr for auto-resume)"
+                    else "Bluetooth adapter state -> OFF (cleaned up scan/GATT)"
+                )
             }
 
             BluetoothAdapter.STATE_ON -> {
@@ -301,6 +335,24 @@ object VisteonBleManager : VisteonDashboardTransport {
                     lastStatusBanner = "Bluetooth adapter turned ON"
                 )
                 appendDiagnosticLog("Bluetooth adapter state -> ON")
+                val resumeAddr = pendingAdapterOnReconnectAddress
+                val resumeName = pendingAdapterOnReconnectName ?: resumeAddr
+                pendingAdapterOnReconnectAddress = null
+                pendingAdapterOnReconnectName = null
+                if (resumeAddr != null && BleGattRecoveryPolicy.shouldAutoReconnect(manualDisconnectRequested, isAddressBonded(resumeAddr))) {
+                    targetDeviceAddress = resumeAddr
+                    targetDeviceName = resumeName
+                    hasEstablishedSession = true
+                    reconnectAttempt = 0
+                    reconnectJob?.cancel()
+                    reconnectJob = scope.launch {
+                        delay(600L)
+                        if (!manualDisconnectRequested && targetDeviceAddress == resumeAddr && isAddressBonded(resumeAddr)) {
+                            appendDiagnosticLog("Resuming bonded BLE connection after Bluetooth ON -> $resumeAddr")
+                            connectInternal(resumeAddr, resumeName ?: resumeAddr)
+                        }
+                    }
+                }
             }
 
             else -> refreshEnvironmentStatus()
@@ -411,6 +463,8 @@ object VisteonBleManager : VisteonDashboardTransport {
 
         stopScan()
         manualDisconnectRequested = false
+        pendingAdapterOnReconnectAddress = null
+        pendingAdapterOnReconnectName = null
         hasEstablishedSession = false
         reconnectAttempt = 0
         reconnectJob?.cancel()
@@ -443,8 +497,16 @@ object VisteonBleManager : VisteonDashboardTransport {
 
     override fun disconnect(manual: Boolean) {
         manualDisconnectRequested = manual
+        if (manual) {
+            pendingAdapterOnReconnectAddress = null
+            pendingAdapterOnReconnectName = null
+        }
         hasEstablishedSession = false
         gattCacheRecoveryAttempt = 0
+        commandChannelVerifyAttempt = 0
+        waitingForCommandChannelProbe = false
+        commandChannelVerifyJob?.cancel()
+        commandChannelVerifyJob = null
         readyDispatchedForConnection = false
         lastDeviceInfoReadStatus = null
         deviceInfoReadRetryCount = 0
@@ -710,11 +772,12 @@ object VisteonBleManager : VisteonDashboardTransport {
         messageId: Int,
         jsonBytes: ByteArray,
         priority: BleGattOperationQueue.Priority,
-        tag: String
+        tag: String,
+        allowDuringProbe: Boolean = false
     ): Boolean {
         val gatt = activeGatt ?: return false
         val writeChar = telemetryWriteChar ?: return false
-        if (!isReady) return false
+        if (!isReady && !(allowDuringProbe && waitingForCommandChannelProbe)) return false
 
         val packets = try {
             BlePacketFramer.fragment(messageId, jsonBytes, _uiState.value.attPayloadSize)
@@ -956,8 +1019,12 @@ object VisteonBleManager : VisteonDashboardTransport {
         val adapter = BlePermissionHelper.getBluetoothAdapter(ctx) ?: return
         recoveryJob?.cancel()
         recoveryJob = null
+        commandChannelVerifyJob?.cancel()
+        commandChannelVerifyJob = null
+        waitingForCommandChannelProbe = false
         if (resetRecoveryCounter) {
             gattCacheRecoveryAttempt = 0
+            commandChannelVerifyAttempt = 0
         }
         readyDispatchedForConnection = false
         lastDeviceInfoReadStatus = null
@@ -1199,7 +1266,7 @@ object VisteonBleManager : VisteonDashboardTransport {
                     deviceInfoReadRetryCount = 0
                     readDeviceInfoStep(gatt, infoChar)
                 } else {
-                    markConnectionReady(gatt)
+                    verifyCommandChannelReady(gatt)
                 }
             }
         }
@@ -1238,7 +1305,7 @@ object VisteonBleManager : VisteonDashboardTransport {
                                 manualDisconnectRequested = manualDisconnectRequested
                             )
                         ) {
-                            markConnectionReady(gatt)
+                            verifyCommandChannelReady(gatt)
                         }
                     } else {
                         val action = BleGattRecoveryPolicy.resolveDeviceInfoReadOutcome(
@@ -1268,7 +1335,7 @@ object VisteonBleManager : VisteonDashboardTransport {
                                 handleUnexpectedDisconnect(reason)
                             }
                             BleGattRecoveryPolicy.DeviceInfoFailureAction.COMPLETE_READY -> {
-                                markConnectionReady(gatt)
+                                verifyCommandChannelReady(gatt)
                             }
                             BleGattRecoveryPolicy.DeviceInfoFailureAction.IGNORE -> Unit
                         }
@@ -1489,6 +1556,100 @@ object VisteonBleManager : VisteonDashboardTransport {
         gattQueue.onOperationCompleted(status == BluetoothGatt.GATT_SUCCESS, "readDeviceInfo status=$status")
     }
 
+    private fun isAddressBonded(address: String): Boolean {
+        val ctx = appContext ?: return false
+        if (!BlePermissionHelper.hasConnectPermission(ctx)) return false
+        val adapter = BlePermissionHelper.getBluetoothAdapter(ctx) ?: return false
+        return try {
+            adapter.getRemoteDevice(address.uppercase()).bondState == BluetoothDevice.BOND_BONDED
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
+    private fun verifyCommandChannelReady(gatt: BluetoothGatt) {
+        if (!BleGattRecoveryPolicy.shouldAcceptCallback(gatt, activeGatt) || manualDisconnectRequested) {
+            return
+        }
+        waitingForCommandChannelProbe = true
+        _uiState.value = _uiState.value.copy(
+            connectionState = BleConnectionState.DISCOVERING,
+            lastStatusBanner = "Verifying encrypted command channel..."
+        )
+        val msgId = nextMessageId.getAndUpdate { if (it >= 0xFFFE) 1 else it + 1 }
+        val devInfoBytes = BleProtocolCodec.encodeDeviceInfoEnvelope(
+            messageId = msgId,
+            payload = BleDeviceInfoPayload(
+                model = Build.MODEL ?: "Android",
+                protocolVersion = VisteonBleConstants.PROTOCOL_VERSION,
+                activeTransport = "ble",
+                maxMtu = _uiState.value.negotiatedMtu
+            )
+        )
+        val sent = sendAtomicTelemetryFrame(
+            msgId,
+            devInfoBytes,
+            BleGattOperationQueue.Priority.CONTROL,
+            "dev_info_probe",
+            allowDuringProbe = true
+        )
+        if (!sent) {
+            waitingForCommandChannelProbe = false
+            handleUnexpectedDisconnect("Failed to enqueue encrypted command-channel probe")
+            return
+        }
+
+        commandChannelVerifyJob?.cancel()
+        commandChannelVerifyJob = scope.launch {
+            delay(2_500L)
+            if (!waitingForCommandChannelProbe || !BleGattRecoveryPolicy.shouldAcceptCallback(gatt, activeGatt)) {
+                return@launch
+            }
+            waitingForCommandChannelProbe = false
+            val action = BleGattRecoveryPolicy.resolveCommandChannelVerifyOutcome(
+                pingReceived = false,
+                verifyAttemptsSoFar = commandChannelVerifyAttempt,
+                manualDisconnectRequested = manualDisconnectRequested
+            )
+            when (action) {
+                BleGattRecoveryPolicy.CommandChannelVerifyAction.MARK_READY -> markConnectionReady(gatt)
+                BleGattRecoveryPolicy.CommandChannelVerifyAction.RESUBSCRIBE_CCCD -> {
+                    commandChannelVerifyAttempt++
+                    val notifyChar = commandNotifyChar
+                    if (notifyChar != null) {
+                        appendDiagnosticLog("Command channel probe timed out; re-subscribing CCCD (attempt #$commandChannelVerifyAttempt)")
+                        subscribeToCommandNotifications(gatt, notifyChar) {
+                            verifyCommandChannelReady(gatt)
+                        }
+                    } else {
+                        handleUnexpectedDisconnect("Command notify characteristic missing during readiness check")
+                    }
+                }
+                BleGattRecoveryPolicy.CommandChannelVerifyAction.RECONNECT_CLEAN -> {
+                    commandChannelVerifyAttempt++
+                    val addr = targetDeviceAddress
+                    val name = targetDeviceName ?: addr
+                    if (addr != null) {
+                        appendDiagnosticLog("Command channel still unsubscribed; performing clean bonded reconnect")
+                        closeActiveGatt()
+                        recoveryJob?.cancel()
+                        recoveryJob = scope.launch {
+                            delay(500L)
+                            if (!manualDisconnectRequested && targetDeviceAddress == addr) {
+                                connectInternal(addr, name ?: addr, resetRecoveryCounter = false)
+                            }
+                        }
+                    } else {
+                        handleUnexpectedDisconnect("Encrypted command channel verification timed out")
+                    }
+                }
+                BleGattRecoveryPolicy.CommandChannelVerifyAction.FAIL_DISCONNECT -> {
+                    handleUnexpectedDisconnect("Encrypted command channel verification timed out")
+                }
+            }
+        }
+    }
+
     private fun markConnectionReady(gatt: BluetoothGatt) {
         val deviceName = targetDeviceName ?: gatt.device?.address ?: "Visteon Dashboard"
         val deviceAddr = gatt.device?.address?.uppercase() ?: targetDeviceAddress
@@ -1536,6 +1697,13 @@ object VisteonBleManager : VisteonDashboardTransport {
             }
             is BlePacketReassembler.ReassemblyResult.Complete -> {
                 incrementCounters { it.copy(rxCommands = it.rxCommands + 1) }
+                if (waitingForCommandChannelProbe && BleGattRecoveryPolicy.shouldAcceptCallback(gatt, activeGatt)) {
+                    waitingForCommandChannelProbe = false
+                    commandChannelVerifyJob?.cancel()
+                    commandChannelVerifyJob = null
+                    appendDiagnosticLog("Encrypted command channel verified via live notification")
+                    markConnectionReady(gatt)
+                }
                 val cb = transportCallbacks
                 if (cb != null) {
                     val result = cb.onInboundCommandPayload(
@@ -1618,7 +1786,11 @@ object VisteonBleManager : VisteonDashboardTransport {
             return
         }
 
-        if (manualDisconnectRequested || addr == null || reconnectAttempt >= VisteonBleConstants.MAX_RECONNECT_ATTEMPTS) {
+        val isBonded = addr != null && isAddressBonded(addr)
+        if (!BleGattRecoveryPolicy.shouldAutoReconnect(manualDisconnectRequested, isBonded) ||
+            addr == null ||
+            reconnectAttempt >= VisteonBleConstants.MAX_RECONNECT_ATTEMPTS
+        ) {
             hasEstablishedSession = false
             targetDeviceAddress = null
             targetDeviceName = null

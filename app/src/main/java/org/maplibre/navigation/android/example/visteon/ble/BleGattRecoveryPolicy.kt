@@ -85,4 +85,29 @@ object BleGattRecoveryPolicy {
             DeviceInfoFailureAction.FAIL_DISCONNECT
         }
     }
+
+    enum class CommandChannelVerifyAction {
+        MARK_READY,
+        RESUBSCRIBE_CCCD,
+        RECONNECT_CLEAN,
+        FAIL_DISCONNECT
+    }
+
+    fun shouldAutoReconnect(manualDisconnectRequested: Boolean, isDeviceBonded: Boolean): Boolean {
+        return !manualDisconnectRequested && isDeviceBonded
+    }
+
+    fun resolveCommandChannelVerifyOutcome(
+        pingReceived: Boolean,
+        verifyAttemptsSoFar: Int,
+        manualDisconnectRequested: Boolean
+    ): CommandChannelVerifyAction {
+        if (manualDisconnectRequested) return CommandChannelVerifyAction.FAIL_DISCONNECT
+        if (pingReceived) return CommandChannelVerifyAction.MARK_READY
+        return when (verifyAttemptsSoFar) {
+            0 -> CommandChannelVerifyAction.RESUBSCRIBE_CCCD
+            1 -> CommandChannelVerifyAction.RECONNECT_CLEAN
+            else -> CommandChannelVerifyAction.FAIL_DISCONNECT
+        }
+    }
 }

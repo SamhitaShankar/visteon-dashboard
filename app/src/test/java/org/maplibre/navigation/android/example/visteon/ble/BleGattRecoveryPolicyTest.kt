@@ -93,4 +93,35 @@ class BleGattRecoveryPolicyTest {
             BleGattRecoveryPolicy.resolveDeviceInfoReadOutcome(133, 0, current, current, true)
         )
     }
+
+    @Test
+    fun `auto reconnect requires bonded device and respects explicit disconnect`() {
+        assertTrue(BleGattRecoveryPolicy.shouldAutoReconnect(manualDisconnectRequested = false, isDeviceBonded = true))
+        assertFalse(BleGattRecoveryPolicy.shouldAutoReconnect(manualDisconnectRequested = true, isDeviceBonded = true))
+        assertFalse(BleGattRecoveryPolicy.shouldAutoReconnect(manualDisconnectRequested = false, isDeviceBonded = false))
+    }
+
+    @Test
+    fun `command channel verification escalates cleanly from resubscribe to reconnect to disconnect`() {
+        assertEquals(
+            BleGattRecoveryPolicy.CommandChannelVerifyAction.MARK_READY,
+            BleGattRecoveryPolicy.resolveCommandChannelVerifyOutcome(pingReceived = true, verifyAttemptsSoFar = 0, manualDisconnectRequested = false)
+        )
+        assertEquals(
+            BleGattRecoveryPolicy.CommandChannelVerifyAction.RESUBSCRIBE_CCCD,
+            BleGattRecoveryPolicy.resolveCommandChannelVerifyOutcome(pingReceived = false, verifyAttemptsSoFar = 0, manualDisconnectRequested = false)
+        )
+        assertEquals(
+            BleGattRecoveryPolicy.CommandChannelVerifyAction.RECONNECT_CLEAN,
+            BleGattRecoveryPolicy.resolveCommandChannelVerifyOutcome(pingReceived = false, verifyAttemptsSoFar = 1, manualDisconnectRequested = false)
+        )
+        assertEquals(
+            BleGattRecoveryPolicy.CommandChannelVerifyAction.FAIL_DISCONNECT,
+            BleGattRecoveryPolicy.resolveCommandChannelVerifyOutcome(pingReceived = false, verifyAttemptsSoFar = 2, manualDisconnectRequested = false)
+        )
+        assertEquals(
+            BleGattRecoveryPolicy.CommandChannelVerifyAction.FAIL_DISCONNECT,
+            BleGattRecoveryPolicy.resolveCommandChannelVerifyOutcome(pingReceived = true, verifyAttemptsSoFar = 0, manualDisconnectRequested = true)
+        )
+    }
 }

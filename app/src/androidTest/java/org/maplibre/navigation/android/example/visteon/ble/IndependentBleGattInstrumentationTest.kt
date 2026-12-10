@@ -398,22 +398,27 @@ class IndependentBleGattInstrumentationTest {
                 return
             }
 
-            // G5: CCCD Subscription
+            // G5: CCCD Subscription (disable -> enable sequence matching BlueZ retained-CCCD handling)
             val tCccd0 = System.currentTimeMillis()
+            val localNotifOk = gatt.setCharacteristicNotification(activeCmdNotify, true)
+            val disLatch = CountDownLatch(1)
+            session.writeDescLatch = disLatch
+            val disReq = writeDescriptorCompat(gatt, activeCccd, BluetoothGattDescriptor.DISABLE_NOTIFICATION_VALUE)
+            val disDone = localNotifOk && disReq && disLatch.await(opTimeoutMs, TimeUnit.MILLISECONDS)
+
             val descLatch = CountDownLatch(1)
             session.writeDescLatch = descLatch
-            val localNotifOk = gatt.setCharacteristicNotification(activeCmdNotify, true)
-            val descReq = writeDescriptorCompat(gatt, activeCccd, BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE)
-            val descDone = localNotifOk && descReq && descLatch.await(opTimeoutMs, TimeUnit.MILLISECONDS)
+            val descReq = disDone && writeDescriptorCompat(gatt, activeCccd, BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE)
+            val descDone = descReq && descLatch.await(opTimeoutMs, TimeUnit.MILLISECONDS)
             val cccdDur = System.currentTimeMillis() - tCccd0
             if (descDone && session.writeDescStatus == BluetoothGatt.GATT_SUCCESS) {
-                results += StepResult("G5", "CCCD Subscription", "PASS", "CCCD enabled (status=0)", cccdDur)
+                results += StepResult("G5", "CCCD Subscription", "PASS", "CCCD disable->enable succeeded (status=0)", cccdDur)
             } else {
                 results += StepResult(
                     "G5",
                     "CCCD Subscription",
                     "FAIL",
-                    "local=$localNotifOk req=$descReq done=$descDone status=${session.writeDescStatus}",
+                    "local=$localNotifOk disDone=$disDone req=$descReq done=$descDone status=${session.writeDescStatus}",
                     cccdDur
                 )
             }

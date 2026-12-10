@@ -61,6 +61,30 @@ class BleGattOperationQueueTest {
     }
 
     @Test
+    fun `a pairing write can remain pending beyond the normal operation timeout`() {
+        val queue = BleGattOperationQueue(operationTimeoutMs = 100L)
+        val pairingCompleted = CountDownLatch(1)
+        val defaultCompleted = CountDownLatch(1)
+        val results = CopyOnWriteArrayList<Boolean>()
+        try {
+            queue.enqueue("pairingCccd", timeoutMs = 2_000L, execute = { true }, onDone = {
+                results.add(it)
+                pairingCompleted.countDown()
+            })
+            queue.enqueue("next", execute = { true }, onDone = {
+                results.add(it)
+                defaultCompleted.countDown()
+            })
+            assertTrue(!pairingCompleted.await(250, TimeUnit.MILLISECONDS))
+            queue.onOperationCompleted(true)
+            assertTrue(defaultCompleted.await(1, TimeUnit.SECONDS))
+            assertEquals(listOf(true, false), results.toList())
+        } finally {
+            queue.clear()
+        }
+    }
+
+    @Test
     fun `bounded queue sheds stale telemetry when full while accepting control ops`() {
         val queue = BleGattOperationQueue(maxQueueSize = 2, operationTimeoutMs = 5000L)
         val dropped = CopyOnWriteArrayList<String>()

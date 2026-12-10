@@ -29,6 +29,7 @@ class BleGattOperationQueue(
         val tag: String,
         val priority: Priority,
         val groupId: Int? = null,
+        val timeoutMs: Long,
         val execute: () -> Boolean,
         val onDone: (success: Boolean) -> Unit = {}
     )
@@ -53,20 +54,22 @@ class BleGattOperationQueue(
         tag: String,
         priority: Priority = Priority.CONTROL,
         groupId: Int? = null,
+        timeoutMs: Long? = null,
         execute: () -> Boolean,
         onDone: (Boolean) -> Unit = {}
     ): Boolean {
         return enqueueAtomicGroup(
             priority = priority,
             groupId = groupId,
-            operations = listOf(GroupItem(tag, execute, onDone))
+            operations = listOf(GroupItem(tag, execute, onDone, timeoutMs))
         )
     }
 
     data class GroupItem(
         val tag: String,
         val execute: () -> Boolean,
-        val onDone: (Boolean) -> Unit = {}
+        val onDone: (Boolean) -> Unit = {},
+        val timeoutMs: Long? = null
     )
 
     /**
@@ -104,6 +107,7 @@ class BleGattOperationQueue(
                 tag = item.tag,
                 priority = priority,
                 groupId = groupId,
+                timeoutMs = item.timeoutMs ?: operationTimeoutMs,
                 execute = item.execute,
                 onDone = item.onDone
             )
@@ -213,7 +217,7 @@ class BleGattOperationQueue(
             val expectedId = next.id
             activeTimeoutFuture = scheduler.schedule({
                 onOperationTimeout(expectedId)
-            }, operationTimeoutMs, TimeUnit.MILLISECONDS)
+            }, next.timeoutMs, TimeUnit.MILLISECONDS)
             return
         }
     }
@@ -232,7 +236,7 @@ class BleGattOperationQueue(
             failedOrTimedOutCount++
             updateStartedGroupStateLocked(timedOut.groupId)
         }
-        onErrorEvent("GATT op '${timedOut.tag}' timed out after ${operationTimeoutMs}ms")
+        onErrorEvent("GATT op '${timedOut.tag}' timed out after ${timedOut.timeoutMs}ms")
         timedOut.onDone(false)
         synchronized(this) {
             drainLocked()

@@ -1192,7 +1192,16 @@ object VisteonBleManager : VisteonDashboardTransport {
                 return
             }
 
-            subscribeToCommandNotifications(gatt, commandNotifyChar!!)
+            subscribeToCommandNotifications(gatt, commandNotifyChar!!) {
+                appendDiagnosticLog("Subscribed to Dashboard command notifications")
+                val infoChar = deviceInfoReadChar
+                if (infoChar != null) {
+                    deviceInfoReadRetryCount = 0
+                    readDeviceInfoStep(gatt, infoChar)
+                } else {
+                    markConnectionReady(gatt)
+                }
+            }
         }
 
         override fun onServiceChanged(gatt: BluetoothGatt) {
@@ -1209,27 +1218,9 @@ object VisteonBleManager : VisteonDashboardTransport {
                 appendDiagnosticLog("Ignoring onDescriptorWrite from obsolete GATT instance")
                 return
             }
+            if (descriptor.uuid != VisteonBleConstants.CCCD_UUID) return
             lastCccdWriteStatus = status
-            val ok = status == BluetoothGatt.GATT_SUCCESS
-            gattQueue.onOperationCompleted(ok, "CCCD write status=$status")
-            if (!ok) {
-                appendDiagnosticLog("CCCD notification subscription failed (status=$status)")
-                if (BleGattRecoveryPolicy.isStaleCccdWriteStatus(status)) {
-                    attemptGattCacheRecovery(gatt, "CCCD stale/invalid handle status=$status")
-                } else {
-                    handleUnexpectedDisconnect("CCCD write failed (status=$status)")
-                }
-                return
-            }
-            appendDiagnosticLog("Subscribed to Dashboard command notifications")
-
-            val infoChar = deviceInfoReadChar
-            if (infoChar != null) {
-                deviceInfoReadRetryCount = 0
-                readDeviceInfoStep(gatt, infoChar)
-            } else {
-                markConnectionReady(gatt)
-            }
+            gattQueue.onOperationCompleted(status == BluetoothGatt.GATT_SUCCESS, "CCCD write status=$status")
         }
 
         private fun readDeviceInfoStep(gatt: BluetoothGatt, infoChar: BluetoothGattCharacteristic) {
@@ -1419,7 +1410,11 @@ object VisteonBleManager : VisteonDashboardTransport {
         )
     }
 
-    private fun subscribeToCommandNotifications(gatt: BluetoothGatt, notifyChar: BluetoothGattCharacteristic) {
+    private fun subscribeToCommandNotifications(
+        gatt: BluetoothGatt,
+        notifyChar: BluetoothGattCharacteristic,
+        onSubscribed: () -> Unit
+    ) {
         val localSet = gatt.setCharacteristicNotification(notifyChar, true)
         val cccd = notifyChar.getDescriptor(VisteonBleConstants.CCCD_UUID)
         if (!localSet || cccd == null) {
@@ -1428,28 +1423,50 @@ object VisteonBleManager : VisteonDashboardTransport {
             return
         }
 
-        lastCccdWriteStatus = null
+        // BlueZ can retain a bonded peer's CCCD. Rewriting the same value succeeds
+        // without calling StartNotify, so transition through disabled first.
+        writeCommandCccd(gatt, cccd, enable = false) {
+            writeCommandCccd(gatt, cccd, enable = true, onWritten = onSubscribed)
+        }
+    }
+
+    private fun writeCommandCccd(
+        gatt: BluetoothGatt,
+        cccd: BluetoothGattDescriptor,
+        enable: Boolean,
+        onWritten: () -> Unit
+    ) {
+        val value = if (enable) BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE
+        else BluetoothGattDescriptor.DISABLE_NOTIFICATION_VALUE
         gattQueue.enqueue(
-            tag = "writeCccd",
+            tag = if (enable) "enableCommandCccd" else "disableCommandCccd",
             priority = BleGattOperationQueue.Priority.CONTROL,
+            // The initial protected write can start an SMP exchange with a 30-second pairing timer.
+            timeoutMs = VisteonBleConstants.GATT_PAIRING_CCCD_TIMEOUT_MS.takeIf {
+                !enable && gatt.device.bondState != BluetoothDevice.BOND_BONDED
+            },
             execute = {
-                val enableValue = BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE
+                lastCccdWriteStatus = null
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                    gatt.writeDescriptor(cccd, enableValue) == BluetoothGatt.GATT_SUCCESS
+                    gatt.writeDescriptor(cccd, value) == BluetoothGatt.GATT_SUCCESS
                 } else {
                     @Suppress("DEPRECATION")
-                    cccd.value = enableValue
+                    cccd.value = value
                     @Suppress("DEPRECATION")
                     gatt.writeDescriptor(cccd)
                 }
             },
-            onDone = { success ->
-                if (!success && lastCccdWriteStatus == null &&
-                    BleGattRecoveryPolicy.shouldAcceptCallback(gatt, activeGatt) &&
-                    !manualDisconnectRequested
-                ) {
-                    appendDiagnosticLog("CCCD write failed to initiate or timed out")
-                    handleUnexpectedDisconnect("CCCD write failed or timed out")
+            onDone = completed@{ success ->
+                if (!BleGattRecoveryPolicy.shouldAcceptCallback(gatt, activeGatt) || manualDisconnectRequested) {
+                    return@completed
+                }
+                val status = lastCccdWriteStatus
+                when {
+                    success -> onWritten()
+                    status == null -> handleUnexpectedDisconnect("CCCD write failed or timed out")
+                    BleGattRecoveryPolicy.isStaleCccdWriteStatus(status) ->
+                        attemptGattCacheRecovery(gatt, "CCCD stale/invalid handle status=$status")
+                    else -> handleUnexpectedDisconnect("CCCD write failed (status=$status)")
                 }
             }
         )

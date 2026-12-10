@@ -42,6 +42,7 @@ object VisteonBleConstants {
     // Scan, queue, telemetry coalescing, & reconnection limits
     const val SCAN_TIMEOUT_MS: Long = 12_000L
     const val GATT_OP_TIMEOUT_MS: Long = 5_000L
+    const val GATT_PAIRING_CCCD_TIMEOUT_MS: Long = 30_000L + GATT_OP_TIMEOUT_MS
     const val MAX_GATT_QUEUE_SIZE: Int = 256
     const val TELEMETRY_MIN_INTERVAL_MS: Long = 250L
     const val MAX_RECONNECT_ATTEMPTS: Int = 3
